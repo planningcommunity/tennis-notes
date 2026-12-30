@@ -30,6 +30,69 @@ interface PointRow {
   created_at: string;
 }
 
+const PENDING_DELETES_KEY = 'tennis_notes_pending_cloud_deletes';
+
+function getPendingDeletes(): string[] {
+  try {
+    const raw = localStorage.getItem(PENDING_DELETES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingDeletes(ids: string[]): void {
+  if (ids.length === 0) {
+    localStorage.removeItem(PENDING_DELETES_KEY);
+  } else {
+    localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(Array.from(new Set(ids))));
+  }
+}
+
+async function deleteMatchFromCloud(matchId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  // Delete child points first (safe whether or not FK has ON DELETE CASCADE)
+  const { error: ptsErr } = await supabase.from('points').delete().eq('match_id', matchId);
+  if (ptsErr) throw ptsErr;
+
+  const { error: matchErr } = await supabase.from('matches').delete().eq('id', matchId);
+  if (matchErr) throw matchErr;
+}
+
+export async function deleteMatchEverywhere(
+  matchId: string
+): Promise<{ cloudDeleted: boolean }> {
+  // 1. Always delete locally right away
+  await db.points.where('matchId').equals(matchId).delete();
+  await db.matches.delete(matchId);
+
+  // 2. If signed in, delete from Supabase immediately; otherwise queue for next sync
+  if (!supabase) {
+    return { cloudDeleted: false };
+  }
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session?.user) {
+    return { cloudDeleted: false };
+  }
+
+  try {
+    await deleteMatchFromCloud(matchId);
+    const remaining = getPendingDeletes().filter((id) => id !== matchId);
+    savePendingDeletes(remaining);
+    return { cloudDeleted: true };
+  } catch {
+    savePendingDeletes([...getPendingDeletes(), matchId]);
+    return { cloudDeleted: false };
+  }
+}
+
 export async function syncWithSupabase(): Promise<SyncSummary> {
   if (!supabase) {
     throw new Error('Supabase keys are missing. Check .env.local.');
@@ -46,6 +109,20 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
   }
 
   const userId = session.user.id;
+
+  // 0. FLUSH PENDING DELETIONS: Remove any matches deleted while offline
+  const pendingDeletes = getPendingDeletes();
+  const stillPendingDeletes: string[] = [];
+
+  for (const delId of pendingDeletes) {
+    try {
+      await deleteMatchFromCloud(delId);
+    } catch {
+      stillPendingDeletes.push(delId);
+    }
+  }
+  savePendingDeletes(stillPendingDeletes);
+  const blockedDeleteSet = new Set(stillPendingDeletes);
 
   // 1. PUSH: Find all local matches not yet synced
   const allLocalMatches = await db.matches.toArray();
@@ -96,23 +173,24 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
       pushedPointsCount = pointRows.length;
     }
 
-    // Mark pushed matches as synced in Dexie
     await Promise.all(
       unsyncedMatches.map((m) => db.matches.update(m.id, { syncStatus: 'synced' }))
     );
   }
 
-  // 2. PULL: Download recent matches from cloud (useful on 2nd computer / phone)
+  // 2. PULL: Download recent matches from cloud
   const { data: remoteMatches, error: pullMatchesErr } = await supabase
     .from('matches')
     .select('id, player_name, opponent_name, format, starting_server, status, created_at, updated_at')
     .order('created_at', { ascending: false })
-    .limit(50);
+    .limit(100);
 
   if (pullMatchesErr) throw pullMatchesErr;
 
   let pulledMatchesCount = 0;
-  const typedRemoteMatches = (remoteMatches ?? []) as MatchRow[];
+  const typedRemoteMatches = ((remoteMatches ?? []) as MatchRow[]).filter(
+    (rm) => !blockedDeleteSet.has(rm.id)
+  );
 
   if (typedRemoteMatches.length > 0) {
     const localMap = new Map((await db.matches.toArray()).map((m) => [m.id, m]));
@@ -120,7 +198,6 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
 
     for (const rm of typedRemoteMatches) {
       const existing = localMap.get(rm.id);
-      // Only overwrite local match if missing locally or already synced and cloud is newer
       if (
         !existing ||
         (existing.syncStatus === 'synced' && rm.updated_at > existing.updatedAt)

@@ -1,1 +1,410 @@
 @import "tailwindcss";
+
+/* ==========================================================================
+   1. Wimbledon Light Theme (Championship Lawn Green #006633 & Purple #54217d)
+   ========================================================================== */
+
+html[data-theme="wimbledon"] body {
+  background-color: #f3f6f0;
+  color: #102a1d;
+}
+
+html[data-theme="wimbledon"] .bg-slate-950 {
+  background-color: #f3f6f0;
+}
+
+html[data-theme="wimbledon"] .bg-slate-950\/60,
+html[data-theme="wimbledon"] .bg-slate-950\/70 {
+  background-color: #eaf0ea;
+}
+
+html[data-theme="wimbledon"] .fixed.bg-slate-950\/80 {
+  background-color: rgba(10, 36, 22, 0.55);
+}
+
+html[data-theme="wimbledon"] .bg-slate-900,
+html[data-theme="wimbledon"] .bg-slate-900\/60,
+html[data-theme="wimbledon"] .bg-slate-900\/70,
+html[data-theme="wimbledon"] .bg-slate-900\/80,
+html[data-theme="wimbledon"] .bg-slate-900\/90,
+html[data-theme="wimbledon"] .bg-slate-900\/95 {
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 64, 32, 0.06);
+}
+
+html[data-theme="wimbledon"] .bg-slate-800,
+html[data-theme="wimbledon"] .bg-slate-800\/60 {
+  background-color: #e6eee7;
+}
+
+html[data-theme="wimbledon"] .bg-slate-950 .bg-slate-800 {
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 50, 25, 0.1);
+}
+
+html[data-theme="wimbledon"] .hover\:bg-slate-800:hover {
+  background-color: #dce7de;
+}
+
+html[data-theme="wimbledon"] .hover\:bg-slate-700:hover {
+  background-color: #ceddd1;
+}
+
+html[data-theme="wimbledon"] .border-slate-800,
+html[data-theme="wimbledon"] .border-slate-800\/80,
+html[data-theme="wimbledon"] .border-slate-700 {
+  border-color: #cfe0d2;
+}
+
+html[data-theme="wimbledon"] .border-slate-800\/70,
+html[data-theme="wimbledon"] .border-slate-800\/60,
+html[data-theme="wimbledon"] .border-slate-800\/50 {
+  border-color: #e2ece4;
+}
+
+html[data-theme="wimbledon"] .divide-slate-800\/70 > :not(:last-child) {
+  border-color: #e2ece4;
+}
+
+html[data-theme="wimbledon"] .text-slate-100,
+html[data-theme="wimbledon"] .text-slate-200 {
+  color: #102a1d;
+}
+
+html[data-theme="wimbledon"] .text-slate-300 {
+  color: #264334;
+}
+
+html[data-theme="wimbledon"] .text-slate-400,
+html[data-theme="wimbledon"] .text-slate-500 {
+  color: #536e5e;
+}
+
+html[data-theme="wimbledon"] .text-white:not(
+  .bg-emerald-500,
+  .bg-emerald-600,
+  .bg-emerald-600\/90,
+  .bg-rose-500,
+  .bg-rose-600,
+  .bg-rose-600\/90,
+  .bg-indigo-500,
+  .slam-keep-white
+) {
+  color: #102a1d;
+}
+
+html[data-theme="wimbledon"] .hover\:text-white:hover,
+html[data-theme="wimbledon"] .hover\:text-slate-200:hover,
+html[data-theme="wimbledon"] .hover\:text-slate-300:hover {
+  color: #006633;
+}
+
+html[data-theme="wimbledon"] .bg-emerald-400,
+html[data-theme="wimbledon"] .bg-emerald-500,
+html[data-theme="wimbledon"] .bg-emerald-600,
+html[data-theme="wimbledon"] .bg-emerald-600\/90 {
+  background-color: #006633;
+  color: #ffffff;
+}
+
+html[data-theme="wimbledon"] .hover\:bg-emerald-600:hover,
+html[data-theme="wimbledon"] .hover\:bg-emerald-300:hover {
+  background-color: #004d26;
+}
+
+html[data-theme="wimbledon"] .bg-slate-100,
+html[data-theme="wimbledon"] .bg-sky-400,
+html[data-theme="wimbledon"] .bg-indigo-500 {
+  background-color: #54217d;
+  color: #ffffff;
+}
+
+html[data-theme="wimbledon"] .hover\:bg-sky-300:hover {
+  background-color: #411863;
+}
+
+html[data-theme="wimbledon"] .bg-amber-400 {
+  background-color: #eab308;
+  color: #1c1917;
+}
+
+html[data-theme="wimbledon"] .bg-rose-500,
+html[data-theme="wimbledon"] .bg-rose-600,
+html[data-theme="wimbledon"] .bg-rose-600\/90 {
+  background-color: #be123c;
+  color: #ffffff;
+}
+
+html[data-theme="wimbledon"] .bg-rose-400 {
+  background-color: #d62952;
+}
+
+html[data-theme="wimbledon"] .hover\:bg-rose-600:hover,
+html[data-theme="wimbledon"] .hover\:bg-rose-400:hover {
+  background-color: #9f1239;
+}
+
+html[data-theme="wimbledon"] .text-emerald-300,
+html[data-theme="wimbledon"] .text-emerald-300\/80,
+html[data-theme="wimbledon"] .text-emerald-400 {
+  color: #006633;
+}
+
+html[data-theme="wimbledon"] .text-sky-300,
+html[data-theme="wimbledon"] .text-sky-300\/80,
+html[data-theme="wimbledon"] .text-purple-300 {
+  color: #54217d;
+}
+
+html[data-theme="wimbledon"] .text-amber-200,
+html[data-theme="wimbledon"] .text-amber-300,
+html[data-theme="wimbledon"] .text-amber-300\/80 {
+  color: #9a5b00;
+}
+
+html[data-theme="wimbledon"] .text-rose-300,
+html[data-theme="wimbledon"] .text-rose-300\/80,
+html[data-theme="wimbledon"] .text-rose-400 {
+  color: #be123c;
+}
+
+html[data-theme="wimbledon"] .bg-emerald-950\/30,
+html[data-theme="wimbledon"] .bg-emerald-950\/60 {
+  background-color: #eaf5ee;
+  border-color: #b7dcc4;
+}
+
+html[data-theme="wimbledon"] .text-emerald-200 {
+  color: #004d26;
+}
+
+html[data-theme="wimbledon"] .bg-sky-950\/30 {
+  background-color: #f3edf9;
+  border-color: #d7c2ec;
+}
+
+html[data-theme="wimbledon"] .bg-amber-950\/30,
+html[data-theme="wimbledon"] .bg-amber-950\/40 {
+  background-color: #fdf6e4;
+  border-color: #ebd394;
+}
+
+html[data-theme="wimbledon"] .bg-rose-950\/60,
+html[data-theme="wimbledon"] .hover\:bg-rose-950\/40:hover {
+  background-color: #fdf0f3;
+  border-color: #f3c1cd;
+}
+
+html[data-theme="wimbledon"] .text-rose-200 {
+  color: #9f1239;
+}
+
+html[data-theme="wimbledon"] .bg-emerald-500\/20,
+html[data-theme="wimbledon"] .bg-emerald-500\/15 {
+  background-color: rgba(0, 102, 51, 0.13);
+}
+
+html[data-theme="wimbledon"] .bg-sky-500\/20,
+html[data-theme="wimbledon"] .bg-purple-500\/20 {
+  background-color: rgba(84, 33, 125, 0.13);
+}
+
+html[data-theme="wimbledon"] .bg-amber-500\/20 {
+  background-color: rgba(217, 119, 6, 0.15);
+}
+
+html[data-theme="wimbledon"] .bg-rose-500\/20 {
+  background-color: rgba(190, 18, 60, 0.13);
+}
+
+html[data-theme="wimbledon"] input {
+  background-color: #f7faf7;
+  color: #102a1d;
+  border: 1px solid #c4d6c7;
+}
+
+html[data-theme="wimbledon"] input::placeholder {
+  color: #789283;
+}
+
+/* ==========================================================================
+   2. US Open Dark Theme (Arthur Ashe Navy #06132b, Court Blue & Optic Yellow)
+   ========================================================================== */
+
+html[data-theme="usopen"] body {
+  background-color: #06132b;
+  color: #f2f7ff;
+}
+
+/* Stadium outer navy & recessed court surfaces */
+html[data-theme="usopen"] .bg-slate-950 {
+  background-color: #06132b;
+}
+
+html[data-theme="usopen"] .bg-slate-950\/60,
+html[data-theme="usopen"] .bg-slate-950\/70 {
+  background-color: #091b3d;
+}
+
+html[data-theme="usopen"] .fixed.bg-slate-950\/80 {
+  background-color: rgba(3, 10, 24, 0.82);
+}
+
+/* Laykold Blue hardcourt cards */
+html[data-theme="usopen"] .bg-slate-900,
+html[data-theme="usopen"] .bg-slate-900\/60,
+html[data-theme="usopen"] .bg-slate-900\/70,
+html[data-theme="usopen"] .bg-slate-900\/80,
+html[data-theme="usopen"] .bg-slate-900\/90,
+html[data-theme="usopen"] .bg-slate-900\/95 {
+  background-color: #0c234b;
+  box-shadow: 0 2px 10px rgba(0, 10, 30, 0.35);
+}
+
+html[data-theme="usopen"] .bg-slate-800,
+html[data-theme="usopen"] .bg-slate-800\/60 {
+  background-color: #15356e;
+}
+
+html[data-theme="usopen"] .hover\:bg-slate-800:hover {
+  background-color: #1b4185;
+}
+
+html[data-theme="usopen"] .hover\:bg-slate-700:hover {
+  background-color: #234f9e;
+}
+
+/* Crisp court-line blue borders */
+html[data-theme="usopen"] .border-slate-800,
+html[data-theme="usopen"] .border-slate-800\/80,
+html[data-theme="usopen"] .border-slate-700 {
+  border-color: #21498a;
+}
+
+html[data-theme="usopen"] .border-slate-800\/70,
+html[data-theme="usopen"] .border-slate-800\/60,
+html[data-theme="usopen"] .border-slate-800\/50 {
+  border-color: #193a73;
+}
+
+html[data-theme="usopen"] .divide-slate-800\/70 > :not(:last-child) {
+  border-color: #193a73;
+}
+
+/* Cool stadium typography */
+html[data-theme="usopen"] .text-slate-100,
+html[data-theme="usopen"] .text-slate-200 {
+  color: #f2f7ff;
+}
+
+html[data-theme="usopen"] .text-slate-300 {
+  color: #c7dcf9;
+}
+
+html[data-theme="usopen"] .text-slate-400,
+html[data-theme="usopen"] .text-slate-500 {
+  color: #8ab0e6;
+}
+
+/* US Open Optic Tennis-Ball Yellow (#e5ff00) for active tabs, win bars & primary CTAs */
+html[data-theme="usopen"] .bg-slate-100,
+html[data-theme="usopen"] .bg-emerald-400,
+html[data-theme="usopen"] .bg-emerald-500 {
+  background-color: #e5ff00;
+  color: #06132b;
+}
+
+html[data-theme="usopen"] .hover\:bg-emerald-300:hover {
+  background-color: #f0ff52;
+}
+
+/* US Open Court Royal Blue (#0055e6) for the main "Player Win" courtside button */
+html[data-theme="usopen"] .bg-emerald-600,
+html[data-theme="usopen"] .bg-emerald-600\/90 {
+  background-color: #0055e6;
+  color: #ffffff;
+}
+
+html[data-theme="usopen"] .hover\:bg-emerald-600:hover {
+  background-color: #0b65ff;
+}
+
+/* Electric US Open Cyan (#38bdf8) for Save Point / Sync buttons */
+html[data-theme="usopen"] .bg-sky-400 {
+  background-color: #38bdf8;
+  color: #06132b;
+}
+
+html[data-theme="usopen"] .hover\:bg-sky-300:hover {
+  background-color: #7dd3fc;
+}
+
+html[data-theme="usopen"] .bg-indigo-500 {
+  background-color: #0066ff;
+  color: #ffffff;
+}
+
+/* US Open Flame Red (#e11d48) for "Player Loss" button & error bars */
+html[data-theme="usopen"] .bg-rose-500,
+html[data-theme="usopen"] .bg-rose-600,
+html[data-theme="usopen"] .bg-rose-600\/90 {
+  background-color: #e11d48;
+  color: #ffffff;
+}
+
+html[data-theme="usopen"] .hover\:bg-rose-600:hover,
+html[data-theme="usopen"] .hover\:bg-rose-400:hover {
+  background-color: #f43f5e;
+}
+
+/* Accent highlights */
+html[data-theme="usopen"] .text-emerald-300,
+html[data-theme="usopen"] .text-emerald-300\/80,
+html[data-theme="usopen"] .text-emerald-400 {
+  color: #e5ff00;
+}
+
+html[data-theme="usopen"] .text-sky-300,
+html[data-theme="usopen"] .text-sky-300\/80 {
+  color: #38bdf8;
+}
+
+html[data-theme="usopen"] .bg-emerald-500\/20,
+html[data-theme="usopen"] .bg-emerald-500\/15 {
+  background-color: rgba(229, 255, 0, 0.14);
+}
+
+html[data-theme="usopen"] .border-emerald-500\/50 {
+  border-color: rgba(229, 255, 0, 0.55);
+}
+
+/* Recent Points win/loss rows & Stats highlight cards */
+html[data-theme="usopen"] .bg-emerald-950\/30,
+html[data-theme="usopen"] .bg-emerald-950\/60 {
+  background-color: rgba(0, 85, 230, 0.28);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+html[data-theme="usopen"] .text-emerald-200 {
+  color: #e2f1ff;
+}
+
+html[data-theme="usopen"] .bg-sky-950\/30 {
+  background-color: rgba(14, 116, 214, 0.25);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+html[data-theme="usopen"] .bg-rose-950\/60 {
+  background-color: rgba(190, 18, 60, 0.28);
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+html[data-theme="usopen"] input {
+  background-color: #071633;
+  color: #f2f7ff;
+  border: 1px solid #234b8c;
+}
+
+html[data-theme="usopen"] input::placeholder {
+  color: #698ec4;
+}

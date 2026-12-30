@@ -1,11 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="wimbledon">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#020617" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <meta name="theme-color" content="#006633" />
     <title>Tennis Notes</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('tennis_notes_theme');
+          var theme =
+            saved === 'usopen' || saved === 'dark'
+              ? 'usopen'
+              : 'wimbledon';
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', theme === 'wimbledon' ? '#006633' : '#06132b');
+          }
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500/30">
     <div id="root"></div>
