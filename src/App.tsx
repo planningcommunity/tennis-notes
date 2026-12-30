@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { db } from './db/dexie';
 import { computeScore, formatPointsDisplay } from './engine/fast4Engine';
+import { computeMatchStats } from './engine/statsEngine';
 import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from './types/match';
 import { PointLogger } from './components/PointLogger';
+import { StatsPanel } from './components/StatsPanel';
 
 const OUTCOME_LABELS: Record<string, string> = {
   ace: 'Ace',
@@ -13,13 +15,19 @@ const OUTCOME_LABELS: Record<string, string> = {
   unforced_error: 'UE',
 };
 
+type ViewTab = 'live' | 'stats';
+
 export default function App() {
   const [match, setMatch] = useState<MatchRecord | null>(null);
   const [points, setPoints] = useState<PointEvent[]>([]);
   const [isEditingOpponent, setIsEditingOpponent] = useState(false);
   const [oppInput, setOppInput] = useState('Opponent');
+  const [activeTab, setActiveTab] = useState<ViewTab>('live');
 
-  const createFreshMatch = async (opponentName = 'Opponent', startingServer: PlayerSide = 'annie') => {
+  const createFreshMatch = async (
+    opponentName = 'Opponent',
+    startingServer: PlayerSide = 'annie'
+  ) => {
     const now = new Date().toISOString();
     const fresh: MatchRecord = {
       id: crypto.randomUUID(),
@@ -36,6 +44,7 @@ export default function App() {
     setMatch(fresh);
     setPoints([]);
     setOppInput(opponentName);
+    setActiveTab('live');
   };
 
   useEffect(() => {
@@ -58,6 +67,8 @@ export default function App() {
     () => computeScore(match?.startingServer ?? 'annie', activePoints),
     [match?.startingServer, activePoints]
   );
+
+  const stats = useMemo(() => computeMatchStats(activePoints), [activePoints]);
 
   const handleLogPoint = async (winner: PlayerSide, details: PointDetails) => {
     if (!match || score.matchWinner) return;
@@ -151,7 +162,10 @@ export default function App() {
             onClick={() => setIsEditingOpponent(true)}
             className="text-slate-300 hover:text-white"
           >
-            Opponent: <strong className="text-white underline decoration-slate-600">{match.opponentName}</strong>
+            Opponent:{' '}
+            <strong className="text-white underline decoration-slate-600">
+              {match.opponentName}
+            </strong>
           </button>
         )}
 
@@ -161,12 +175,16 @@ export default function App() {
             onClick={handleToggleStartingServer}
             className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
           >
-            1st Server: <strong className="text-emerald-400">{match.startingServer === 'annie' ? match.playerName : match.opponentName}</strong> (tap to switch)
+            1st Server:{' '}
+            <strong className="text-emerald-400">
+              {match.startingServer === 'annie' ? match.playerName : match.opponentName}
+            </strong>{' '}
+            (tap to switch)
           </button>
         )}
       </div>
 
-      {/* Scoreboard */}
+      {/* Scoreboard (Always visible on both tabs) */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2">
         <div className="flex items-center justify-between text-xs text-slate-400 pb-2 border-b border-slate-800">
           <div className="flex items-center gap-2">
@@ -237,68 +255,109 @@ export default function App() {
         ))}
       </section>
 
-      {/* Point Logger */}
-      <PointLogger
-        playerName={match.playerName}
-        opponentName={match.opponentName}
-        server={score.server}
-        disabled={Boolean(score.matchWinner)}
-        canUndo={activePoints.length > 0}
-        onLogPoint={handleLogPoint}
-        onUndo={handleUndo}
-      />
+      {/* View Switcher: Live Match vs Live Stats */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('live')}
+          className={`rounded-lg py-2 text-xs font-bold transition ${
+            activeTab === 'live'
+              ? 'bg-slate-100 text-slate-950 shadow'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Live Match
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('stats')}
+          className={`rounded-lg py-2 text-xs font-bold transition ${
+            activeTab === 'stats'
+              ? 'bg-slate-100 text-slate-950 shadow'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Live Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
+        </button>
+      </div>
 
-      {/* Recent Points Feed */}
-      <section className="space-y-2 pt-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Recent Points
-        </h2>
-        {activePoints.length === 0 ? (
-          <p className="text-xs text-slate-500">No points logged yet. Tap Annie Win or Annie Loss above.</p>
-        ) : (
-          <div className="space-y-1.5">
-            {[...activePoints]
-              .reverse()
-              .slice(0, 15)
-              .map((pt, idx) => {
-                const ptNumber = activePoints.length - idx;
-                const actorLabel =
-                  pt.details.actor === 'annie'
-                    ? match.playerName
-                    : pt.details.actor === 'opponent'
-                    ? match.opponentName
-                    : '';
-                const tags = [
-                  `${pt.details.serve} Serve`,
-                  pt.details.outcome
-                    ? `${actorLabel ? actorLabel + ' ' : ''}${OUTCOME_LABELS[pt.details.outcome]}`
-                    : null,
-                  pt.details.wing ? (pt.details.wing === 'forehand' ? 'FH' : 'BH') : null,
-                  pt.details.shotType ? pt.details.shotType.replace('_', ' ') : null,
-                  pt.details.errorDirection ? `(${pt.details.errorDirection})` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' • ');
+      {activeTab === 'live' ? (
+        <>
+          {/* Point Logger */}
+          <PointLogger
+            playerName={match.playerName}
+            opponentName={match.opponentName}
+            server={score.server}
+            disabled={Boolean(score.matchWinner)}
+            canUndo={activePoints.length > 0}
+            onLogPoint={handleLogPoint}
+            onUndo={handleUndo}
+          />
 
-                return (
-                  <div
-                    key={pt.id}
-                    className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
-                      pt.winner === 'annie'
-                        ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-900/60'
-                        : 'bg-rose-950/60 text-rose-200 border border-rose-900/60'
-                    }`}
-                  >
-                    <span className="font-bold">
-                      #{ptNumber} {pt.winner === 'annie' ? `${match.playerName} Win` : `${match.playerName} Loss`}
-                    </span>
-                    <span className="text-[11px] opacity-90 truncate ml-2">{tags}</span>
-                  </div>
-                );
-              })}
-          </div>
-        )}
-      </section>
+          {/* Recent Points Feed */}
+          <section className="space-y-2 pt-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Recent Points
+            </h2>
+            {activePoints.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No points logged yet. Tap {match.playerName} Win or {match.playerName} Loss above.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {[...activePoints]
+                  .reverse()
+                  .slice(0, 15)
+                  .map((pt, idx) => {
+                    const ptNumber = activePoints.length - idx;
+                    const actorLabel =
+                      pt.details.actor === 'annie'
+                        ? match.playerName
+                        : pt.details.actor === 'opponent'
+                        ? match.opponentName
+                        : '';
+                    const tags = [
+                      `${pt.details.serve} Serve`,
+                      pt.details.outcome
+                        ? `${actorLabel ? actorLabel + ' ' : ''}${OUTCOME_LABELS[pt.details.outcome]}`
+                        : null,
+                      pt.details.wing ? (pt.details.wing === 'forehand' ? 'FH' : 'BH') : null,
+                      pt.details.shotType ? pt.details.shotType.replace('_', ' ') : null,
+                      pt.details.errorDirection ? `(${pt.details.errorDirection})` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ');
+
+                    return (
+                      <div
+                        key={pt.id}
+                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
+                          pt.winner === 'annie'
+                            ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-900/60'
+                            : 'bg-rose-950/60 text-rose-200 border border-rose-900/60'
+                        }`}
+                      >
+                        <span className="font-bold">
+                          #{ptNumber}{' '}
+                          {pt.winner === 'annie'
+                            ? `${match.playerName} Win`
+                            : `${match.playerName} Loss`}
+                        </span>
+                        <span className="text-[11px] opacity-90 truncate ml-2">{tags}</span>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
+        <StatsPanel
+          playerName={match.playerName}
+          opponentName={match.opponentName}
+          stats={stats}
+        />
+      )}
     </div>
   );
 }
