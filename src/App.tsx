@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { db } from './db/dexie';
 import { computeScore, formatPointsDisplay } from './engine/fast4Engine';
 import { computeMatchStats } from './engine/statsEngine';
+import { supabase } from './lib/supabase';
+import { syncWithSupabase } from './lib/syncService';
 import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from './types/match';
 import { PointLogger } from './components/PointLogger';
 import { StatsPanel } from './components/StatsPanel';
+import { SyncModal } from './components/SyncModal';
 
 const OUTCOME_LABELS: Record<string, string> = {
   ace: 'Ace',
@@ -15,50 +18,92 @@ const OUTCOME_LABELS: Record<string, string> = {
   unforced_error: 'UE',
 };
 
+const DEFAULT_PLAYER_STORAGE_KEY = 'tennis_notes_default_player';
+
+function getSavedDefaultPlayer(): string {
+  const saved = localStorage.getItem(DEFAULT_PLAYER_STORAGE_KEY)?.trim();
+  return saved || 'Player';
+}
+
 type ViewTab = 'live' | 'stats';
 
 export default function App() {
   const [match, setMatch] = useState<MatchRecord | null>(null);
   const [points, setPoints] = useState<PointEvent[]>([]);
-  const [isEditingOpponent, setIsEditingOpponent] = useState(false);
-  const [oppInput, setOppInput] = useState('Opponent');
   const [activeTab, setActiveTab] = useState<ViewTab>('live');
 
-  const createFreshMatch = async (
-    opponentName = 'Opponent',
-    startingServer: PlayerSide = 'annie'
-  ) => {
-    const now = new Date().toISOString();
-    const fresh: MatchRecord = {
-      id: crypto.randomUUID(),
-      playerName: 'Annie',
-      opponentName,
-      format: 'fast4_no_ad',
-      startingServer,
-      status: 'in_progress',
-      syncStatus: 'local_only',
-      createdAt: now,
-      updatedAt: now,
-    };
-    await db.matches.add(fresh);
-    setMatch(fresh);
-    setPoints([]);
-    setOppInput(opponentName);
-    setActiveTab('live');
-  };
+  // Inline name editing ('player' or 'opponent')
+  const [editingField, setEditingField] = useState<'player' | 'opponent' | null>(null);
+  const [nameInput, setNameInput] = useState('');
+
+  // New Match Setup modal state
+  const [isNewMatchModalOpen, setIsNewMatchModalOpen] = useState(false);
+  const [newPlayerName, setNewPlayerName] = useState('');
+  const [newOpponentName, setNewOpponentName] = useState('');
+  const [newStartingServer, setNewStartingServer] = useState<PlayerSide>('annie');
+
+  // Cloud Sync & Auth state
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  const createFreshMatch = useCallback(
+    async (
+      playerName = getSavedDefaultPlayer(),
+      opponentName = 'Opponent',
+      startingServer: PlayerSide = 'annie'
+    ) => {
+      const now = new Date().toISOString();
+      const fresh: MatchRecord = {
+        id: crypto.randomUUID(),
+        playerName,
+        opponentName,
+        format: 'fast4_no_ad',
+        startingServer,
+        status: 'in_progress',
+        syncStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.matches.add(fresh);
+      setMatch(fresh);
+      setPoints([]);
+      setEditingField(null);
+      setActiveTab('live');
+    },
+    []
+  );
+
+  const loadLatestMatchFromDexie = useCallback(async () => {
+    const latest = await db.matches.orderBy('createdAt').last();
+    if (latest) {
+      setMatch(latest);
+      const savedPoints = await db.points.where('matchId').equals(latest.id).sortBy('seq');
+      setPoints(savedPoints);
+    } else {
+      await createFreshMatch();
+    }
+  }, [createFreshMatch]);
 
   useEffect(() => {
-    (async () => {
-      const latest = await db.matches.orderBy('createdAt').last();
-      if (latest) {
-        setMatch(latest);
-        setOppInput(latest.opponentName);
-        const savedPoints = await db.points.where('matchId').equals(latest.id).sortBy('seq');
-        setPoints(savedPoints);
-      } else {
-        await createFreshMatch();
-      }
-    })();
+    void loadLatestMatchFromDexie();
+  }, [loadLatestMatchFromDexie]);
+
+  useEffect(() => {
+    if (!supabase) return;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      setUserEmail(data.session?.user?.email ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserEmail(session?.user?.email ?? null);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
   const activePoints = useMemo(() => points.filter((p) => !p.voided), [points]);
@@ -82,31 +127,121 @@ export default function App() {
       details,
       createdAt: now,
     };
+
+    const nextScore = computeScore(match.startingServer, [...activePoints, event]);
+    const nextStatus: MatchRecord['status'] = nextScore.matchWinner ? 'completed' : 'in_progress';
+
     await db.points.add(event);
-    await db.matches.update(match.id, { updatedAt: now });
+    await db.matches.update(match.id, {
+      status: nextStatus,
+      syncStatus: 'pending',
+      updatedAt: now,
+    });
+
     setPoints((prev) => [...prev, event]);
+    setMatch((prev) =>
+      prev ? { ...prev, status: nextStatus, syncStatus: 'pending', updatedAt: now } : prev
+    );
   };
 
   const handleUndo = async () => {
+    if (!match) return;
     const lastActive = [...points].reverse().find((p) => !p.voided);
     if (!lastActive) return;
+
+    const now = new Date().toISOString();
+    const remainingActive = activePoints.filter((p) => p.id !== lastActive.id);
+    const nextScore = computeScore(match.startingServer, remainingActive);
+    const nextStatus: MatchRecord['status'] = nextScore.matchWinner ? 'completed' : 'in_progress';
+
     await db.points.update(lastActive.id, { voided: true });
+    await db.matches.update(match.id, {
+      status: nextStatus,
+      syncStatus: 'pending',
+      updatedAt: now,
+    });
+
     setPoints((prev) => prev.map((p) => (p.id === lastActive.id ? { ...p, voided: true } : p)));
+    setMatch((prev) =>
+      prev ? { ...prev, status: nextStatus, syncStatus: 'pending', updatedAt: now } : prev
+    );
   };
 
   const handleToggleStartingServer = async () => {
     if (!match || activePoints.length > 0) return;
+    const now = new Date().toISOString();
     const nextServer: PlayerSide = match.startingServer === 'annie' ? 'opponent' : 'annie';
-    await db.matches.update(match.id, { startingServer: nextServer });
-    setMatch({ ...match, startingServer: nextServer });
+    await db.matches.update(match.id, {
+      startingServer: nextServer,
+      syncStatus: 'pending',
+      updatedAt: now,
+    });
+    setMatch({ ...match, startingServer: nextServer, syncStatus: 'pending', updatedAt: now });
   };
 
-  const handleSaveOpponentName = async () => {
-    if (!match) return;
-    const trimmed = oppInput.trim() || 'Opponent';
-    await db.matches.update(match.id, { opponentName: trimmed });
-    setMatch({ ...match, opponentName: trimmed });
-    setIsEditingOpponent(false);
+  const handleSaveEditedName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!match || !editingField) return;
+    const now = new Date().toISOString();
+
+    if (editingField === 'player') {
+      const trimmed = nameInput.trim() || 'Player';
+      localStorage.setItem(DEFAULT_PLAYER_STORAGE_KEY, trimmed);
+      await db.matches.update(match.id, {
+        playerName: trimmed,
+        syncStatus: 'pending',
+        updatedAt: now,
+      });
+      setMatch({ ...match, playerName: trimmed, syncStatus: 'pending', updatedAt: now });
+    } else {
+      const trimmed = nameInput.trim() || 'Opponent';
+      await db.matches.update(match.id, {
+        opponentName: trimmed,
+        syncStatus: 'pending',
+        updatedAt: now,
+      });
+      setMatch({ ...match, opponentName: trimmed, syncStatus: 'pending', updatedAt: now });
+    }
+
+    setEditingField(null);
+  };
+
+  const openNewMatchModal = () => {
+    setNewPlayerName(match?.playerName || getSavedDefaultPlayer());
+    setNewOpponentName('');
+    setNewStartingServer('annie');
+    setIsNewMatchModalOpen(true);
+  };
+
+  const handleStartNewMatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pName = newPlayerName.trim() || 'Player';
+    const oName = newOpponentName.trim() || 'Opponent';
+    localStorage.setItem(DEFAULT_PLAYER_STORAGE_KEY, pName);
+    await createFreshMatch(pName, oName, newStartingServer);
+    setIsNewMatchModalOpen(false);
+  };
+
+  const runSync = async () => {
+    setIsSyncing(true);
+    setSyncMessage(null);
+    try {
+      const result = await syncWithSupabase();
+      await loadLatestMatchFromDexie();
+      setSyncMessage(`Synced (${result.pushedMatches} pushed, ${result.pulledMatches} pulled)`);
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Sync failed — saved locally.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSyncButtonClick = () => {
+    if (!userEmail) {
+      setIsSyncModalOpen(true);
+      return;
+    }
+    void runSync();
   };
 
   if (!match) {
@@ -114,77 +249,152 @@ export default function App() {
   }
 
   const showThirdCol = score.sets.length > 2 || score.isMatchTiebreak;
+  const isMatchSynced = match.syncStatus === 'synced';
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 max-w-lg mx-auto space-y-4 pb-12">
       {/* Header */}
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-extrabold tracking-tight">Tennis Notes</h1>
           <p className="text-xs text-slate-400">Fast4 • 2 Sets • No-Ad • Offline Ready</p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (activePoints.length === 0 || window.confirm('Start a brand-new match?')) {
-              createFreshMatch(match.opponentName, 'annie');
-            }
-          }}
-          className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-        >
-          + New Match
-        </button>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={handleSyncButtonClick}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isSyncing
+                  ? 'bg-sky-400 animate-pulse'
+                  : isMatchSynced && userEmail
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-400'
+              }`}
+            />
+            {isSyncing ? 'Syncing…' : isMatchSynced && userEmail ? 'Synced' : 'Sync'}
+          </button>
+
+          {userEmail && (
+            <button
+              type="button"
+              onClick={() => setIsSyncModalOpen(true)}
+              title="Cloud account settings"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            >
+              ⚙
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={openNewMatchModal}
+            className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+          >
+            + New
+          </button>
+        </div>
       </header>
 
-      {/* Pre-match Quick Controls (Opponent Name & First Server) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs">
-        {isEditingOpponent ? (
-          <div className="flex items-center gap-2 flex-1">
+      {/* Brief Sync Toast Banner */}
+      {syncMessage && !isSyncModalOpen && (
+        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-300">
+          <span>{syncMessage}</span>
+          <button
+            type="button"
+            onClick={() => setSyncMessage(null)}
+            className="ml-2 text-slate-500 hover:text-slate-300"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Quick Controls: Editable Player Name, Opponent Name & First Server */}
+      <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs">
+        {editingField ? (
+          <form onSubmit={handleSaveEditedName} className="flex items-center gap-2">
+            <span className="text-slate-400 font-semibold shrink-0">
+              {editingField === 'player' ? 'Player:' : 'Opponent:'}
+            </span>
             <input
               type="text"
-              value={oppInput}
-              onChange={(e) => setOppInput(e.target.value)}
-              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-white outline-none ring-1 ring-slate-700 flex-1"
-              placeholder="Opponent name"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-white outline-none ring-1 ring-slate-700 flex-1 min-w-0"
+              placeholder={editingField === 'player' ? 'Player name' : 'Opponent name'}
               autoFocus
             />
             <button
-              type="button"
-              onClick={handleSaveOpponentName}
+              type="submit"
               className="rounded-lg bg-emerald-500 px-2.5 py-1 font-bold text-slate-950"
             >
               Save
             </button>
-          </div>
+            <button
+              type="button"
+              onClick={() => setEditingField(null)}
+              className="rounded-lg border border-slate-700 px-2 py-1 text-slate-300"
+            >
+              Cancel
+            </button>
+          </form>
         ) : (
-          <button
-            type="button"
-            onClick={() => setIsEditingOpponent(true)}
-            className="text-slate-300 hover:text-white"
-          >
-            Opponent:{' '}
-            <strong className="text-white underline decoration-slate-600">
-              {match.opponentName}
-            </strong>
-          </button>
-        )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingField('player');
+                  setNameInput(match.playerName);
+                }}
+                className="text-slate-300 hover:text-white"
+              >
+                Player:{' '}
+                <strong className="text-emerald-300 underline decoration-slate-600">
+                  {match.playerName}
+                </strong>
+              </button>
 
-        {activePoints.length === 0 && (
-          <button
-            type="button"
-            onClick={handleToggleStartingServer}
-            className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
-          >
-            1st Server:{' '}
-            <strong className="text-emerald-400">
-              {match.startingServer === 'annie' ? match.playerName : match.opponentName}
-            </strong>{' '}
-            (tap to switch)
-          </button>
+              <span className="text-slate-700">vs</span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingField('opponent');
+                  setNameInput(match.opponentName);
+                }}
+                className="text-slate-300 hover:text-white"
+              >
+                Opponent:{' '}
+                <strong className="text-white underline decoration-slate-600">
+                  {match.opponentName}
+                </strong>
+              </button>
+            </div>
+
+            {activePoints.length === 0 && (
+              <button
+                type="button"
+                onClick={handleToggleStartingServer}
+                className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
+              >
+                1st Server:{' '}
+                <strong className="text-emerald-400">
+                  {match.startingServer === 'annie' ? match.playerName : match.opponentName}
+                </strong>{' '}
+                (switch)
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Scoreboard (Always visible on both tabs) */}
+      {/* Scoreboard */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2">
         <div className="flex items-center justify-between text-xs text-slate-400 pb-2 border-b border-slate-800">
           <div className="flex items-center gap-2">
@@ -283,7 +493,6 @@ export default function App() {
 
       {activeTab === 'live' ? (
         <>
-          {/* Point Logger */}
           <PointLogger
             playerName={match.playerName}
             opponentName={match.opponentName}
@@ -294,7 +503,6 @@ export default function App() {
             onUndo={handleUndo}
           />
 
-          {/* Recent Points Feed */}
           <section className="space-y-2 pt-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Recent Points
@@ -356,6 +564,101 @@ export default function App() {
           playerName={match.playerName}
           opponentName={match.opponentName}
           stats={stats}
+        />
+      )}
+
+      {/* New Match Setup Modal */}
+      {isNewMatchModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleStartNewMatch}
+            className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-sm font-extrabold text-white">Start New Match</h2>
+              <button
+                type="button"
+                onClick={() => setIsNewMatchModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Player to Track
+              </label>
+              <input
+                type="text"
+                value={newPlayerName}
+                onChange={(e) => setNewPlayerName(e.target.value)}
+                placeholder="e.g. Annie or teammate name"
+                className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Opponent Name
+              </label>
+              <input
+                type="text"
+                value={newOpponentName}
+                onChange={(e) => setNewOpponentName(e.target.value)}
+                placeholder="Opponent"
+                autoFocus
+                className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Who Serves First?
+              </label>
+              <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setNewStartingServer('annie')}
+                  className={`rounded-xl py-2 truncate px-2 ${
+                    newStartingServer === 'annie'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {newPlayerName.trim() || 'Player'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewStartingServer('opponent')}
+                  className={`rounded-xl py-2 truncate px-2 ${
+                    newStartingServer === 'opponent'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {newOpponentName.trim() || 'Opponent'}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
+            >
+              Start Match
+            </button>
+          </form>
+        </div>
+      )}
+
+      {isSyncModalOpen && (
+        <SyncModal
+          userEmail={userEmail}
+          isSyncing={isSyncing}
+          syncMessage={syncMessage}
+          onClose={() => setIsSyncModalOpen(false)}
+          onRunSync={runSync}
         />
       )}
     </div>
