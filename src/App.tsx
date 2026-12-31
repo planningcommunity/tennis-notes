@@ -3,12 +3,21 @@ import { db } from './db/dexie';
 import { computeScore, formatPointsDisplay } from './engine/fast4Engine';
 import { computeMatchStats } from './engine/statsEngine';
 import { supabase } from './lib/supabase';
-import { deleteMatchEverywhere, syncWithSupabase } from './lib/syncService';
+import {
+  deleteJournalEverywhere,
+  deleteLessonEverywhere,
+  deleteMatchEverywhere,
+  syncWithSupabase,
+} from './lib/syncService';
+import type { DailyJournalRecord } from './types/journal';
+import { getThemeMeta, type LessonCue, type LessonNoteRecord } from './types/lesson';
 import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from './types/match';
 import { DashboardPanel } from './components/DashboardPanel';
+import { LessonsPanel } from './components/LessonsPanel';
 import { PointLogger } from './components/PointLogger';
 import { StatsPanel } from './components/StatsPanel';
 import { SyncModal } from './components/SyncModal';
+import { TrainingPanel } from './components/TrainingPanel';
 
 const OUTCOME_LABELS: Record<string, string> = {
   ace: 'Ace',
@@ -23,11 +32,13 @@ const DEFAULT_PLAYER_STORAGE_KEY = 'tennis_notes_default_player';
 const THEME_STORAGE_KEY = 'tennis_notes_theme';
 
 type ThemeMode = 'wimbledon' | 'usopen';
-type ViewTab = 'live' | 'stats' | 'dashboard';
+type MatchSubTab = 'live' | 'stats' | 'dashboard';
+type PracticeSubTab = 'training' | 'lessons';
+type ViewTab = MatchSubTab | PracticeSubTab;
 
 function getSavedDefaultPlayer(): string {
   const saved = localStorage.getItem(DEFAULT_PLAYER_STORAGE_KEY)?.trim();
-  return saved || 'Player';
+  return saved || 'Annie';
 }
 
 function getInitialTheme(): ThemeMode {
@@ -39,11 +50,30 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [match, setMatch] = useState<MatchRecord | null>(null);
   const [points, setPoints] = useState<PointEvent[]>([]);
-  const [activeTab, setActiveTab] = useState<ViewTab>('live');
 
-  // Historical data for Dashboard
+  // 2-Mode Workspace Navigation
+  const [activeTab, setActiveTab] = useState<ViewTab>('live');
+  const [lastMatchTab, setLastMatchTab] = useState<MatchSubTab>('live');
+  const [lastPracticeTab, setLastPracticeTab] = useState<PracticeSubTab>('training');
+  const [showFocusStrip, setShowFocusStrip] = useState(true);
+
+  const workspaceMode =
+    activeTab === 'training' || activeTab === 'lessons' ? 'practice' : 'matches';
+
+  const selectTab = (tab: ViewTab) => {
+    setActiveTab(tab);
+    if (tab === 'training' || tab === 'lessons') {
+      setLastPracticeTab(tab);
+    } else {
+      setLastMatchTab(tab);
+    }
+  };
+
+  // Historical data for Dashboard, Lessons & Daily Journal
   const [allMatches, setAllMatches] = useState<MatchRecord[]>([]);
   const [allPoints, setAllPoints] = useState<PointEvent[]>([]);
+  const [allLessons, setAllLessons] = useState<LessonNoteRecord[]>([]);
+  const [allJournals, setAllJournals] = useState<DailyJournalRecord[]>([]);
 
   // Inline name editing ('player' or 'opponent')
   const [editingField, setEditingField] = useState<'player' | 'opponent' | null>(null);
@@ -75,9 +105,16 @@ export default function App() {
   };
 
   const refreshHistoryFromDexie = useCallback(async () => {
-    const [mList, pList] = await Promise.all([db.matches.toArray(), db.points.toArray()]);
+    const [mList, pList, lList, jList] = await Promise.all([
+      db.matches.toArray(),
+      db.points.toArray(),
+      db.lessons.toArray(),
+      db.journals.toArray(),
+    ]);
     setAllMatches(mList);
     setAllPoints(pList);
+    setAllLessons(lList);
+    setAllJournals(jList);
   }, []);
 
   const createFreshMatch = useCallback(
@@ -102,7 +139,7 @@ export default function App() {
       setMatch(fresh);
       setPoints([]);
       setEditingField(null);
-      setActiveTab('live');
+      selectTab('live');
       await refreshHistoryFromDexie();
     },
     [refreshHistoryFromDexie]
@@ -125,7 +162,7 @@ export default function App() {
   }, [loadLatestMatchFromDexie]);
 
   useEffect(() => {
-    if (activeTab === 'dashboard') {
+    if (activeTab === 'dashboard' || activeTab === 'lessons' || activeTab === 'training') {
       void refreshHistoryFromDexie();
     }
   }, [activeTab, match, points, refreshHistoryFromDexie]);
@@ -154,6 +191,25 @@ export default function App() {
   );
 
   const stats = useMemo(() => computeMatchStats(activePoints), [activePoints]);
+
+  const pinnedMatchCues = useMemo(() => {
+    const list: { lessonId: string; coachName: string; cue: LessonCue }[] = [];
+    const sorted = [...allLessons].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+    for (const lesson of sorted) {
+      for (const cue of lesson.cues) {
+        if (cue.pinnedForMatch) {
+          list.push({ lessonId: lesson.id, coachName: lesson.coachName, cue });
+        }
+      }
+    }
+    return list;
+  }, [allLessons]);
+
+  const hasUnsyncedData = useMemo(() => {
+    if (match?.syncStatus !== 'synced') return true;
+    if (allLessons.some((l) => l.syncStatus !== 'synced')) return true;
+    return allJournals.some((j) => j.syncStatus !== 'synced');
+  }, [match?.syncStatus, allLessons, allJournals]);
 
   const handleLogPoint = async (winner: PlayerSide, details: PointDetails) => {
     if (!match || score.matchWinner) return;
@@ -269,7 +325,7 @@ export default function App() {
     setMatch(chosen);
     setPoints(savedPoints);
     setEditingField(null);
-    setActiveTab(chosen.status === 'completed' ? 'stats' : 'live');
+    selectTab(chosen.status === 'completed' ? 'stats' : 'live');
   };
 
   const handleDeleteMatchFromDashboard = async (matchId: string) => {
@@ -283,7 +339,7 @@ export default function App() {
         setPoints(nextPts);
       } else {
         await createFreshMatch();
-        setActiveTab('dashboard');
+        selectTab('dashboard');
       }
     }
 
@@ -292,6 +348,104 @@ export default function App() {
       cloudDeleted
         ? 'Match deleted from device and cloud.'
         : 'Match deleted locally (cloud deletion will sync when online).'
+    );
+  };
+
+  const handleSaveLesson = async (
+    draft: Omit<LessonNoteRecord, 'id' | 'syncStatus' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    const now = new Date().toISOString();
+    if (existingId) {
+      const prev = await db.lessons.get(existingId);
+      const updated: LessonNoteRecord = {
+        ...draft,
+        id: existingId,
+        syncStatus: 'pending',
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await db.lessons.put(updated);
+    } else {
+      const fresh: LessonNoteRecord = {
+        ...draft,
+        id: crypto.randomUUID(),
+        syncStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.lessons.add(fresh);
+    }
+    await refreshHistoryFromDexie();
+  };
+
+  const handleTogglePinCue = async (lessonId: string, cueId: string) => {
+    const target = await db.lessons.get(lessonId);
+    if (!target) return;
+
+    const currentlyPinned = target.cues.find((c) => c.id === cueId)?.pinnedForMatch;
+    if (!currentlyPinned && pinnedMatchCues.length >= 3) {
+      setSyncMessage('Keep at most 3 pinned cues on Live Match so courtside focus stays sharp.');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextCues = target.cues.map((c) =>
+      c.id === cueId ? { ...c, pinnedForMatch: !c.pinnedForMatch } : c
+    );
+    await db.lessons.update(lessonId, {
+      cues: nextCues,
+      syncStatus: 'pending',
+      updatedAt: now,
+    });
+    await refreshHistoryFromDexie();
+  };
+
+  const handleDeleteLesson = async (lessonId: string) => {
+    const { cloudDeleted } = await deleteLessonEverywhere(lessonId);
+    await refreshHistoryFromDexie();
+    setSyncMessage(
+      cloudDeleted
+        ? 'Lesson note deleted from device and cloud.'
+        : 'Lesson note deleted locally (will sync when online).'
+    );
+  };
+
+  const handleSaveJournal = async (
+    draft: Omit<DailyJournalRecord, 'id' | 'syncStatus' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    const now = new Date().toISOString();
+    if (existingId) {
+      const prev = await db.journals.get(existingId);
+      const updated: DailyJournalRecord = {
+        ...draft,
+        id: existingId,
+        syncStatus: 'pending',
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await db.journals.put(updated);
+    } else {
+      const fresh: DailyJournalRecord = {
+        ...draft,
+        id: crypto.randomUUID(),
+        syncStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.journals.add(fresh);
+    }
+    await refreshHistoryFromDexie();
+  };
+
+  const handleDeleteJournal = async (journalId: string) => {
+    const { cloudDeleted } = await deleteJournalEverywhere(journalId);
+    await refreshHistoryFromDexie();
+    setSyncMessage(
+      cloudDeleted
+        ? 'Journal entry deleted from device and cloud.'
+        : 'Journal entry deleted locally (will sync when online).'
     );
   };
 
@@ -312,7 +466,11 @@ export default function App() {
         await loadLatestMatchFromDexie();
       }
       await refreshHistoryFromDexie();
-      setSyncMessage(`Synced (${result.pushedMatches} pushed, ${result.pulledMatches} pulled)`);
+      const pushedTotal =
+        result.pushedMatches + result.pushedLessons + result.pushedJournals;
+      const pulledTotal =
+        result.pulledMatches + result.pulledLessons + result.pulledJournals;
+      setSyncMessage(`Synced (${pushedTotal} pushed, ${pulledTotal} pulled)`);
     } catch (err) {
       console.error('Supabase sync error:', err);
       const msg =
@@ -336,16 +494,18 @@ export default function App() {
   };
 
   if (!match) {
-    return <div className="min-h-screen bg-slate-950 p-6 text-slate-300">Loading Tennis Notes…</div>;
+    return (
+      <div className="min-h-screen bg-slate-950 p-6 text-slate-300">Loading Tennis Notes…</div>
+    );
   }
 
   const showThirdCol = score.sets.length > 2 || score.isMatchTiebreak;
-  const isMatchSynced = match.syncStatus === 'synced';
+  const isAllSynced = !hasUnsyncedData;
   const isWimbledon = theme === 'wimbledon';
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
-      {/* Grand Slam Top Ribbon: Wimbledon (Green/Purple) vs US Open (Royal Blue/Optic Yellow) */}
+      {/* Grand Slam Top Ribbon */}
       <div
         className="h-1.5 w-full"
         style={{
@@ -355,8 +515,8 @@ export default function App() {
         }}
       />
 
-      <div className="p-4 max-w-lg mx-auto space-y-4">
-        {/* Header */}
+      <div className="p-4 max-w-lg mx-auto space-y-3.5">
+        {/* Clean Global Header */}
         <header className="flex items-center justify-between gap-2">
           <div>
             <h1
@@ -368,13 +528,12 @@ export default function App() {
             </h1>
             <p className="text-xs text-slate-400">
               {isWimbledon
-                ? 'Wimbledon Lawn • Fast4 • No-Ad'
-                : 'US Open Night • Fast4 • No-Ad'}
+                ? 'Wimbledon Lawn • Match & Training Log'
+                : 'US Open Night • Match & Training Log'}
             </p>
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* Wimbledon Light / US Open Dark Toggle */}
             <button
               type="button"
               onClick={toggleTheme}
@@ -398,12 +557,12 @@ export default function App() {
                 className={`h-2 w-2 rounded-full ${
                   isSyncing
                     ? 'bg-sky-400 animate-pulse'
-                    : isMatchSynced && userEmail
+                    : isAllSynced && userEmail
                     ? 'bg-emerald-400'
                     : 'bg-amber-400'
                 }`}
               />
-              {isSyncing ? 'Syncing…' : isMatchSynced && userEmail ? 'Synced' : 'Sync'}
+              {isSyncing ? 'Syncing…' : isAllSynced && userEmail ? 'Synced' : 'Sync'}
             </button>
 
             {userEmail && (
@@ -411,19 +570,11 @@ export default function App() {
                 type="button"
                 onClick={() => setIsSyncModalOpen(true)}
                 title="Cloud account settings"
-                className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
               >
                 ⚙
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={openNewMatchModal}
-              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-            >
-              + New
-            </button>
           </div>
         </header>
 
@@ -441,44 +592,127 @@ export default function App() {
           </div>
         )}
 
-        {/* 3-Tab View Switcher: Live Match | Match Stats | Dashboard */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('live')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'live'
-                ? 'bg-slate-100 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Live Match
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('stats')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'stats'
-                ? 'bg-slate-100 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Match Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('dashboard')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'dashboard'
-                ? 'bg-emerald-400 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {userEmail ? `Dashboard (${allMatches.length})` : '🔒 Dashboard'}
-          </button>
-        </div>
+        {/* 2-Mode Workspace Navigation */}
+        <nav className="space-y-2">
+          {/* Primary Workspace Pill: Matches vs Practice & Coach */}
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
+            <button
+              type="button"
+              onClick={() => selectTab(lastMatchTab)}
+              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${
+                workspaceMode === 'matches'
+                  ? 'bg-emerald-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              🎾 Matches
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab(lastPracticeTab)}
+              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${
+                workspaceMode === 'practice'
+                  ? 'bg-emerald-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              📓 Practice &amp; Coach
+            </button>
+          </div>
 
-        {activeTab === 'dashboard' ? (
+          {/* Contextual Sub-Tabs */}
+          {workspaceMode === 'matches' ? (
+            <div className="flex items-center gap-1.5">
+              <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+                <button
+                  type="button"
+                  onClick={() => selectTab('live')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                    activeTab === 'live'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('stats')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                    activeTab === 'stats'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('dashboard')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                    activeTab === 'dashboard'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {userEmail ? `History (${allMatches.length})` : '🔒 History'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={openNewMatchModal}
+                className="shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-extrabold text-emerald-300 hover:bg-slate-800"
+              >
+                + Match
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              <button
+                type="button"
+                onClick={() => selectTab('training')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  activeTab === 'training'
+                    ? 'bg-slate-100 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Training {allJournals.length > 0 ? `(${allJournals.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTab('lessons')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  activeTab === 'lessons'
+                    ? 'bg-slate-100 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Lessons {allLessons.length > 0 ? `(${allLessons.length})` : ''}
+              </button>
+            </div>
+          )}
+        </nav>
+
+        {/* Active View Content */}
+        {activeTab === 'training' ? (
+          <TrainingPanel
+            defaultPlayerName={match.playerName}
+            journals={allJournals}
+            onSaveJournal={handleSaveJournal}
+            onDeleteJournal={handleDeleteJournal}
+          />
+        ) : activeTab === 'lessons' ? (
+          <LessonsPanel
+            defaultPlayerName={match.playerName}
+            lessons={allLessons}
+            pinnedCount={pinnedMatchCues.length}
+            onSaveLesson={handleSaveLesson}
+            onTogglePinCue={handleTogglePinCue}
+            onDeleteLesson={handleDeleteLesson}
+          />
+        ) : activeTab === 'dashboard' ? (
           <DashboardPanel
             userEmail={userEmail}
             currentMatchId={match.id}
@@ -572,7 +806,45 @@ export default function App() {
               )}
             </div>
 
-            {/* Scoreboard: Centre Court (Wimbledon) vs Arthur Ashe (US Open) */}
+            {/* Pinned Coach Focus Strip on Live Match */}
+            {activeTab === 'live' && pinnedMatchCues.length > 0 && (
+              <section className="rounded-2xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5 text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setShowFocusStrip((prev) => !prev)}
+                    className="flex items-center gap-1.5 font-extrabold text-emerald-300"
+                  >
+                    <span>📌 Coach Focus ({pinnedMatchCues.length})</span>
+                    <span className="text-[10px] text-slate-400">
+                      {showFocusStrip ? '▾' : '▸'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectTab('lessons')}
+                    className="text-[11px] font-semibold text-sky-300 hover:underline"
+                  >
+                    Edit in Lessons →
+                  </button>
+                </div>
+
+                {showFocusStrip && (
+                  <ul className="space-y-1">
+                    {pinnedMatchCues.map(({ cue }) => (
+                      <li key={cue.id} className="flex items-start gap-2 text-slate-200">
+                        <span className="mt-0.5 shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                          {getThemeMeta(cue.theme).shortLabel}
+                        </span>
+                        <span className="leading-snug">{cue.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {/* Scoreboard */}
             <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
               <div
                 className={`flex items-center justify-between px-4 py-2.5 text-xs ${
@@ -666,7 +938,11 @@ export default function App() {
                       >
                         {score.matchWinner && score.sets[2]
                           ? score.sets[2][row.side === 'annie' ? 0 : 1]
-                          : formatPointsDisplay(row.pts, score.isSetTiebreak, score.isMatchTiebreak)}
+                          : formatPointsDisplay(
+                              row.pts,
+                              score.isSetTiebreak,
+                              score.isMatchTiebreak
+                            )}
                       </span>
                     </div>
                   );
