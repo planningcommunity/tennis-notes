@@ -1,5 +1,5 @@
 # Tennis Notes — Codebase Snapshot
-Generated: 2026-12-31T03:51:10.312Z
+Generated: 2026-12-31T18:45:30.144Z
 
 ## package.json
 ```json
@@ -243,10 +243,12 @@ import { computeScore, formatPointsDisplay } from './engine/fast4Engine';
 import { computeMatchStats } from './engine/statsEngine';
 import { supabase } from './lib/supabase';
 import {
+  deleteJournalEverywhere,
   deleteLessonEverywhere,
   deleteMatchEverywhere,
   syncWithSupabase,
 } from './lib/syncService';
+import type { DailyJournalRecord } from './types/journal';
 import { getThemeMeta, type LessonCue, type LessonNoteRecord } from './types/lesson';
 import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from './types/match';
 import { DashboardPanel } from './components/DashboardPanel';
@@ -254,6 +256,8 @@ import { LessonsPanel } from './components/LessonsPanel';
 import { PointLogger } from './components/PointLogger';
 import { StatsPanel } from './components/StatsPanel';
 import { SyncModal } from './components/SyncModal';
+import { TrainingPanel } from './components/TrainingPanel';
+import { CoachView } from './components/CoachView';
 
 const OUTCOME_LABELS: Record<string, string> = {
   ace: 'Ace',
@@ -268,7 +272,9 @@ const DEFAULT_PLAYER_STORAGE_KEY = 'tennis_notes_default_player';
 const THEME_STORAGE_KEY = 'tennis_notes_theme';
 
 type ThemeMode = 'wimbledon' | 'usopen';
-type ViewTab = 'live' | 'stats' | 'lessons' | 'dashboard';
+type MatchSubTab = 'live' | 'stats' | 'dashboard';
+type PracticeSubTab = 'training' | 'lessons';
+type ViewTab = MatchSubTab | PracticeSubTab;
 
 function getSavedDefaultPlayer(): string {
   const saved = localStorage.getItem(DEFAULT_PLAYER_STORAGE_KEY)?.trim();
@@ -281,16 +287,37 @@ function getInitialTheme(): ThemeMode {
 }
 
 export default function App() {
+  const coachToken = useMemo(
+    () => new URLSearchParams(window.location.search).get('coach')?.trim() || null,
+    []
+  );
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [match, setMatch] = useState<MatchRecord | null>(null);
   const [points, setPoints] = useState<PointEvent[]>([]);
+
+  // 2-Mode Workspace Navigation
   const [activeTab, setActiveTab] = useState<ViewTab>('live');
+  const [lastMatchTab, setLastMatchTab] = useState<MatchSubTab>('live');
+  const [lastPracticeTab, setLastPracticeTab] = useState<PracticeSubTab>('training');
   const [showFocusStrip, setShowFocusStrip] = useState(true);
 
-  // Historical data for Dashboard & Lessons
+  const workspaceMode =
+    activeTab === 'training' || activeTab === 'lessons' ? 'practice' : 'matches';
+
+  const selectTab = (tab: ViewTab) => {
+    setActiveTab(tab);
+    if (tab === 'training' || tab === 'lessons') {
+      setLastPracticeTab(tab);
+    } else {
+      setLastMatchTab(tab);
+    }
+  };
+
+  // Historical data for Dashboard, Lessons & Daily Journal
   const [allMatches, setAllMatches] = useState<MatchRecord[]>([]);
   const [allPoints, setAllPoints] = useState<PointEvent[]>([]);
   const [allLessons, setAllLessons] = useState<LessonNoteRecord[]>([]);
+  const [allJournals, setAllJournals] = useState<DailyJournalRecord[]>([]);
 
   // Inline name editing ('player' or 'opponent')
   const [editingField, setEditingField] = useState<'player' | 'opponent' | null>(null);
@@ -322,14 +349,16 @@ export default function App() {
   };
 
   const refreshHistoryFromDexie = useCallback(async () => {
-    const [mList, pList, lList] = await Promise.all([
+    const [mList, pList, lList, jList] = await Promise.all([
       db.matches.toArray(),
       db.points.toArray(),
       db.lessons.toArray(),
+      db.journals.toArray(),
     ]);
     setAllMatches(mList);
     setAllPoints(pList);
     setAllLessons(lList);
+    setAllJournals(jList);
   }, []);
 
   const createFreshMatch = useCallback(
@@ -354,7 +383,7 @@ export default function App() {
       setMatch(fresh);
       setPoints([]);
       setEditingField(null);
-      setActiveTab('live');
+      selectTab('live');
       await refreshHistoryFromDexie();
     },
     [refreshHistoryFromDexie]
@@ -377,7 +406,7 @@ export default function App() {
   }, [loadLatestMatchFromDexie]);
 
   useEffect(() => {
-    if (activeTab === 'dashboard' || activeTab === 'lessons') {
+    if (activeTab === 'dashboard' || activeTab === 'lessons' || activeTab === 'training') {
       void refreshHistoryFromDexie();
     }
   }, [activeTab, match, points, refreshHistoryFromDexie]);
@@ -407,7 +436,6 @@ export default function App() {
 
   const stats = useMemo(() => computeMatchStats(activePoints), [activePoints]);
 
-  // Collect pinned cues across lesson notes (newest sessions first)
   const pinnedMatchCues = useMemo(() => {
     const list: { lessonId: string; coachName: string; cue: LessonCue }[] = [];
     const sorted = [...allLessons].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
@@ -423,8 +451,9 @@ export default function App() {
 
   const hasUnsyncedData = useMemo(() => {
     if (match?.syncStatus !== 'synced') return true;
-    return allLessons.some((l) => l.syncStatus !== 'synced');
-  }, [match?.syncStatus, allLessons]);
+    if (allLessons.some((l) => l.syncStatus !== 'synced')) return true;
+    return allJournals.some((j) => j.syncStatus !== 'synced');
+  }, [match?.syncStatus, allLessons, allJournals]);
 
   const handleLogPoint = async (winner: PlayerSide, details: PointDetails) => {
     if (!match || score.matchWinner) return;
@@ -540,7 +569,7 @@ export default function App() {
     setMatch(chosen);
     setPoints(savedPoints);
     setEditingField(null);
-    setActiveTab(chosen.status === 'completed' ? 'stats' : 'live');
+    selectTab(chosen.status === 'completed' ? 'stats' : 'live');
   };
 
   const handleDeleteMatchFromDashboard = async (matchId: string) => {
@@ -554,7 +583,7 @@ export default function App() {
         setPoints(nextPts);
       } else {
         await createFreshMatch();
-        setActiveTab('dashboard');
+        selectTab('dashboard');
       }
     }
 
@@ -626,6 +655,44 @@ export default function App() {
     );
   };
 
+  const handleSaveJournal = async (
+    draft: Omit<DailyJournalRecord, 'id' | 'syncStatus' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    const now = new Date().toISOString();
+    if (existingId) {
+      const prev = await db.journals.get(existingId);
+      const updated: DailyJournalRecord = {
+        ...draft,
+        id: existingId,
+        syncStatus: 'pending',
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await db.journals.put(updated);
+    } else {
+      const fresh: DailyJournalRecord = {
+        ...draft,
+        id: crypto.randomUUID(),
+        syncStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.journals.add(fresh);
+    }
+    await refreshHistoryFromDexie();
+  };
+
+  const handleDeleteJournal = async (journalId: string) => {
+    const { cloudDeleted } = await deleteJournalEverywhere(journalId);
+    await refreshHistoryFromDexie();
+    setSyncMessage(
+      cloudDeleted
+        ? 'Journal entry deleted from device and cloud.'
+        : 'Journal entry deleted locally (will sync when online).'
+    );
+  };
+
   const runSync = async () => {
     setIsSyncing(true);
     setSyncMessage(null);
@@ -643,19 +710,19 @@ export default function App() {
         await loadLatestMatchFromDexie();
       }
       await refreshHistoryFromDexie();
-      setSyncMessage(
-        `Synced (${result.pushedMatches + result.pushedLessons} pushed, ${
-          result.pulledMatches + result.pulledLessons
-        } pulled)`
-      );
+      const pushedTotal =
+        result.pushedMatches + result.pushedLessons + result.pushedJournals;
+      const pulledTotal =
+        result.pulledMatches + result.pulledLessons + result.pulledJournals;
+      setSyncMessage(`Synced (${pushedTotal} pushed, ${pulledTotal} pulled)`);
     } catch (err) {
       console.error('Supabase sync error:', err);
       const msg =
         err instanceof Error
           ? err.message
           : typeof err === 'object' && err !== null && 'message' in err
-          ? String((err as { message: unknown }).message)
-          : 'Sync failed — saved locally.';
+            ? String((err as { message: unknown }).message)
+            : 'Sync failed — saved locally.';
       setSyncMessage(msg);
     } finally {
       setIsSyncing(false);
@@ -670,8 +737,20 @@ export default function App() {
     void runSync();
   };
 
+  if (coachToken) {
+    return (
+      <CoachView
+        token={coachToken}
+        isWimbledon={theme === 'wimbledon'}
+        onToggleTheme={toggleTheme}
+      />
+    );
+  }
+
   if (!match) {
-    return <div className="min-h-screen bg-slate-950 p-6 text-slate-300">Loading Tennis Notes…</div>;
+    return (
+      <div className="min-h-screen bg-slate-950 p-6 text-slate-300">Loading Tennis Notes…</div>
+    );
   }
 
   const showThirdCol = score.sets.length > 2 || score.isMatchTiebreak;
@@ -680,7 +759,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
-      {/* Grand Slam Top Ribbon: Wimbledon (Green/Purple) vs US Open (Royal Blue/Optic Yellow) */}
+      {/* Grand Slam Top Ribbon */}
       <div
         className="h-1.5 w-full"
         style={{
@@ -690,21 +769,20 @@ export default function App() {
         }}
       />
 
-      <div className="p-4 max-w-lg mx-auto space-y-4">
-        {/* Header */}
+      <div className="p-4 max-w-lg mx-auto space-y-3.5">
+        {/* Clean Global Header */}
         <header className="flex items-center justify-between gap-2">
           <div>
             <h1
-              className={`text-xl font-extrabold tracking-tight ${
-                isWimbledon ? 'text-[#00562b]' : 'text-white'
-              }`}
+              className={`text-xl font-extrabold tracking-tight ${isWimbledon ? 'text-[#00562b]' : 'text-white'
+                }`}
             >
               Tennis Notes
             </h1>
             <p className="text-xs text-slate-400">
               {isWimbledon
-                ? 'Wimbledon Lawn • Fast4 & Coach Notes'
-                : 'US Open Night • Fast4 & Coach Notes'}
+                ? 'Wimbledon Lawn • Match & Training Log'
+                : 'US Open Night • Match & Training Log'}
             </p>
           </div>
 
@@ -729,13 +807,12 @@ export default function App() {
               className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
             >
               <span
-                className={`h-2 w-2 rounded-full ${
-                  isSyncing
+                className={`h-2 w-2 rounded-full ${isSyncing
                     ? 'bg-sky-400 animate-pulse'
                     : isAllSynced && userEmail
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
-                }`}
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
               />
               {isSyncing ? 'Syncing…' : isAllSynced && userEmail ? 'Synced' : 'Sync'}
             </button>
@@ -745,19 +822,11 @@ export default function App() {
                 type="button"
                 onClick={() => setIsSyncModalOpen(true)}
                 title="Cloud account settings"
-                className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
               >
                 ⚙
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={openNewMatchModal}
-              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-            >
-              + Match
-            </button>
           </div>
         </header>
 
@@ -775,55 +844,120 @@ export default function App() {
           </div>
         )}
 
-        {/* 4-Tab View Switcher: Live | Stats | Lessons | History */}
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('live')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'live'
-                ? 'bg-slate-100 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Live
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('stats')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'stats'
-                ? 'bg-slate-100 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('lessons')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'lessons'
-                ? 'bg-slate-100 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Lessons {allLessons.length > 0 ? `(${allLessons.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('dashboard')}
-            className={`rounded-lg py-2 text-xs font-bold transition ${
-              activeTab === 'dashboard'
-                ? 'bg-emerald-400 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {userEmail ? `History (${allMatches.length})` : '🔒 History'}
-          </button>
-        </div>
+        {/* 2-Mode Workspace Navigation */}
+        <nav className="space-y-2">
+          {/* Primary Workspace Pill: Matches vs Practice & Coach */}
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
+            <button
+              type="button"
+              onClick={() => selectTab(lastMatchTab)}
+              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${workspaceMode === 'matches'
+                  ? 'bg-emerald-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+                }`}
+            >
+              🎾 Matches
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab(lastPracticeTab)}
+              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${workspaceMode === 'practice'
+                  ? 'bg-emerald-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+                }`}
+            >
+              📓 Practice &amp; Coach
+            </button>
+          </div>
 
-        {activeTab === 'dashboard' ? (
+          {/* Contextual Sub-Tabs */}
+          {workspaceMode === 'matches' ? (
+            <div className="flex items-center gap-1.5">
+              <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+                <button
+                  type="button"
+                  onClick={() => selectTab('live')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'live'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                  Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('stats')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'stats'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                  Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('dashboard')}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'dashboard'
+                      ? 'bg-slate-100 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                  {userEmail ? `History (${allMatches.length})` : '🔒 History'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={openNewMatchModal}
+                className="shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-extrabold text-emerald-300 hover:bg-slate-800"
+              >
+                + Match
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              <button
+                type="button"
+                onClick={() => selectTab('training')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'training'
+                    ? 'bg-slate-100 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                  }`}
+              >
+                Training {allJournals.length > 0 ? `(${allJournals.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTab('lessons')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'lessons'
+                    ? 'bg-slate-100 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                  }`}
+              >
+                Lessons {allLessons.length > 0 ? `(${allLessons.length})` : ''}
+              </button>
+            </div>
+          )}
+        </nav>
+
+        {/* Active View Content */}
+        {activeTab === 'training' ? (
+          <TrainingPanel
+            defaultPlayerName={match.playerName}
+            journals={allJournals}
+            onSaveJournal={handleSaveJournal}
+            onDeleteJournal={handleDeleteJournal}
+          />
+        ) : activeTab === 'lessons' ? (
+          <LessonsPanel
+            defaultPlayerName={match.playerName}
+            lessons={allLessons}
+            pinnedCount={pinnedMatchCues.length}
+            onSaveLesson={handleSaveLesson}
+            onTogglePinCue={handleTogglePinCue}
+            onDeleteLesson={handleDeleteLesson}
+          />
+        ) : activeTab === 'dashboard' ? (
           <DashboardPanel
             userEmail={userEmail}
             currentMatchId={match.id}
@@ -834,15 +968,6 @@ export default function App() {
             onRunSync={runSync}
             onSelectMatch={handleSelectMatchFromDashboard}
             onDeleteMatch={handleDeleteMatchFromDashboard}
-          />
-        ) : activeTab === 'lessons' ? (
-          <LessonsPanel
-            defaultPlayerName={match.playerName}
-            lessons={allLessons}
-            pinnedCount={pinnedMatchCues.length}
-            onSaveLesson={handleSaveLesson}
-            onTogglePinCue={handleTogglePinCue}
-            onDeleteLesson={handleDeleteLesson}
           />
         ) : (
           <>
@@ -926,7 +1051,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned Coach Focus Strip on Live Match (Changeover Reminders) */}
+            {/* Pinned Coach Focus Strip on Live Match */}
             {activeTab === 'live' && pinnedMatchCues.length > 0 && (
               <section className="rounded-2xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5 text-xs space-y-2">
                 <div className="flex items-center justify-between">
@@ -942,7 +1067,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('lessons')}
+                    onClick={() => selectTab('lessons')}
                     className="text-[11px] font-semibold text-sky-300 hover:underline"
                   >
                     Edit in Lessons →
@@ -964,14 +1089,13 @@ export default function App() {
               </section>
             )}
 
-            {/* Scoreboard: Centre Court (Wimbledon) vs Arthur Ashe (US Open) */}
+            {/* Scoreboard */}
             <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
               <div
-                className={`flex items-center justify-between px-4 py-2.5 text-xs ${
-                  isWimbledon
+                className={`flex items-center justify-between px-4 py-2.5 text-xs ${isWimbledon
                     ? 'bg-[#006633] border-b-[3px] border-[#54217d] text-white slam-keep-white'
                     : 'bg-[#003da5] border-b-[3px] border-[#e5ff00] text-white slam-keep-white'
-                }`}
+                  }`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold tracking-wide uppercase text-[11px]">
@@ -979,11 +1103,10 @@ export default function App() {
                   </span>
                   {score.isDecidingPoint && (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                        isWimbledon
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isWimbledon
                           ? 'bg-[#eab308] text-[#1c1917]'
                           : 'bg-[#e5ff00] text-[#06132b]'
-                      }`}
+                        }`}
                     >
                       No-Ad Deciding Point!
                     </span>
@@ -995,11 +1118,10 @@ export default function App() {
                   )}
                   {score.isMatchTiebreak && (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                        isWimbledon
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isWimbledon
                           ? 'bg-[#54217d] text-white slam-keep-white'
                           : 'bg-[#e11d48] text-white slam-keep-white'
-                      }`}
+                        }`}
                     >
                       Match Tiebreak (to 7)
                     </span>
@@ -1030,13 +1152,12 @@ export default function App() {
                     >
                       <div className="col-span-6 flex items-center gap-2 min-w-0 pr-2">
                         <span
-                          className={`ml-0.5 h-2.5 w-2.5 rounded-full shrink-0 ${
-                            !isServing
+                          className={`ml-0.5 h-2.5 w-2.5 rounded-full shrink-0 ${!isServing
                               ? 'bg-transparent'
                               : isWimbledon
-                              ? 'bg-[#c9e400] ring-2 ring-[#006633]'
-                              : 'bg-[#e5ff00] shadow-[0_0_9px_#e5ff00]'
-                          }`}
+                                ? 'bg-[#c9e400] ring-2 ring-[#006633]'
+                                : 'bg-[#e5ff00] shadow-[0_0_9px_#e5ff00]'
+                            }`}
                         />
                         <span className="truncate">{row.name}</span>
                         {score.matchWinner === row.side && (
@@ -1052,13 +1173,16 @@ export default function App() {
                         {score.sets[1]?.[row.side === 'annie' ? 0 : 1] ?? 0}
                       </span>
                       <span
-                        className={`col-span-2 text-right font-mono text-xl ${
-                          isWimbledon ? 'text-[#54217d]' : 'text-[#e5ff00]'
-                        }`}
+                        className={`col-span-2 text-right font-mono text-xl ${isWimbledon ? 'text-[#54217d]' : 'text-[#e5ff00]'
+                          }`}
                       >
                         {score.matchWinner && score.sets[2]
                           ? score.sets[2][row.side === 'annie' ? 0 : 1]
-                          : formatPointsDisplay(row.pts, score.isSetTiebreak, score.isMatchTiebreak)}
+                          : formatPointsDisplay(
+                            row.pts,
+                            score.isSetTiebreak,
+                            score.isMatchTiebreak
+                          )}
                       </span>
                     </div>
                   );
@@ -1098,8 +1222,8 @@ export default function App() {
                             pt.details.actor === 'annie'
                               ? match.playerName
                               : pt.details.actor === 'opponent'
-                              ? match.opponentName
-                              : '';
+                                ? match.opponentName
+                                : '';
                           const tags = [
                             `${pt.details.serve} Serve`,
                             pt.details.outcome
@@ -1115,11 +1239,10 @@ export default function App() {
                           return (
                             <div
                               key={pt.id}
-                              className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
-                                pt.winner === 'annie'
+                              className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${pt.winner === 'annie'
                                   ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-900/60'
                                   : 'bg-rose-950/60 text-rose-200 border border-rose-900/60'
-                              }`}
+                                }`}
                             >
                               <span className="font-bold">
                                 #{ptNumber}{' '}
@@ -1199,22 +1322,20 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNewStartingServer('annie')}
-                  className={`rounded-xl py-2 truncate px-2 ${
-                    newStartingServer === 'annie'
+                  className={`rounded-xl py-2 truncate px-2 ${newStartingServer === 'annie'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'bg-slate-800 text-slate-300'
-                  }`}
+                    }`}
                 >
                   {newPlayerName.trim() || 'Player'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewStartingServer('opponent')}
-                  className={`rounded-xl py-2 truncate px-2 ${
-                    newStartingServer === 'opponent'
+                  className={`rounded-xl py-2 truncate px-2 ${newStartingServer === 'opponent'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'bg-slate-800 text-slate-300'
-                  }`}
+                    }`}
                 >
                   {newOpponentName.trim() || 'Opponent'}
                 </button>
@@ -1234,12 +1355,341 @@ export default function App() {
       {isSyncModalOpen && (
         <SyncModal
           userEmail={userEmail}
+          defaultPlayerName={match.playerName}
           isSyncing={isSyncing}
           syncMessage={syncMessage}
           onClose={() => setIsSyncModalOpen(false)}
           onRunSync={runSync}
         />
       )}
+    </div>
+  );
+}
+```
+
+## src/components/CoachView.tsx
+```tsx
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { computeScore } from '../engine/fast4Engine';
+import { computeMatchStats } from '../engine/statsEngine';
+import { fetchSharedCoachData, type SharedCoachPayload } from '../lib/coachShare';
+import { PHYSIO_LOCATIONS } from '../types/journal';
+import { getThemeMeta } from '../types/lesson';
+import { StatsPanel } from './StatsPanel';
+
+interface CoachViewProps {
+  token: string;
+  isWimbledon: boolean;
+  onToggleTheme: () => void;
+}
+
+type CoachTab = 'matches' | 'journal' | 'lessons';
+
+function formatDate(ymdOrIso: string): string {
+  const datePart = ymdOrIso.slice(0, 10);
+  const parts = datePart.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return ymdOrIso;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps) {
+  const [data, setData] = useState<SharedCoachPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<CoachTab>('matches');
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const payload = await fetchSharedCoachData(token);
+      if (!payload) {
+        setError('This coach link is invalid or has been turned off.');
+        setData(null);
+      } else {
+        setData(payload);
+        setSelectedMatchId((prev) => prev ?? payload.matches[0]?.id ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load shared coach data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const selectedMatch = useMemo(
+    () => data?.matches.find((m) => m.id === selectedMatchId) ?? data?.matches[0] ?? null,
+    [data, selectedMatchId]
+  );
+
+  const selectedMatchPoints = useMemo(() => {
+    if (!data || !selectedMatch) return [];
+    return data.points
+      .filter((p) => p.matchId === selectedMatch.id && !p.voided)
+      .sort((a, b) => a.seq - b.seq);
+  }, [data, selectedMatch]);
+
+  const selectedStats = useMemo(
+    () => computeMatchStats(selectedMatchPoints),
+    [selectedMatchPoints]
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
+      <div
+        className="h-1.5 w-full"
+        style={{
+          background: isWimbledon
+            ? 'linear-gradient(90deg, #006633 0%, #006633 65%, #54217d 65%, #54217d 100%)'
+            : 'linear-gradient(90deg, #003da5 0%, #0055e6 68%, #e5ff00 68%, #e5ff00 100%)',
+        }}
+      />
+
+      <div className="p-4 max-w-lg mx-auto space-y-4">
+        <header className="flex items-center justify-between gap-2">
+          <div>
+            <h1
+              className={`text-xl font-extrabold tracking-tight ${
+                isWimbledon ? 'text-[#00562b]' : 'text-white'
+              }`}
+            >
+              {data ? `${data.playerName} • Coach View` : 'Tennis Notes • Coach View'}
+            </h1>
+            <p className="text-xs text-slate-400">Read-only match stats, journal &amp; lessons</p>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              {isWimbledon ? '🌙' : '☀'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            >
+              {loading ? 'Loading…' : '↻ Refresh'}
+            </button>
+          </div>
+        </header>
+
+        {loading && !data ? (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-xs text-slate-400">
+            Loading player summary…
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-rose-900/60 bg-rose-950/30 p-5 text-center space-y-2">
+            <p className="text-sm font-bold text-rose-300">Link Unavailable</p>
+            <p className="text-xs text-slate-300">{error}</p>
+          </div>
+        ) : data ? (
+          <>
+            <nav className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setTab('matches')}
+                className={`rounded-xl py-2 transition ${
+                  tab === 'matches'
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Matches ({data.matches.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('journal')}
+                className={`rounded-xl py-2 transition ${
+                  tab === 'journal'
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Journal ({data.journals.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('lessons')}
+                className={`rounded-xl py-2 transition ${
+                  tab === 'lessons'
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Lessons ({data.lessons.length})
+              </button>
+            </nav>
+
+            {tab === 'matches' && (
+              <div className="space-y-3">
+                {data.matches.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                    No synced matches yet.
+                  </p>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      {data.matches.map((m) => {
+                        const pts = data.points
+                          .filter((p) => p.matchId === m.id && !p.voided)
+                          .sort((a, b) => a.seq - b.seq);
+                        const sc = computeScore(m.startingServer, pts);
+                        const scoreStr = sc.sets.map((s) => `${s[0]}-${s[1]}`).join(', ');
+                        const isSelected = m.id === selectedMatch?.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setSelectedMatchId(m.id)}
+                            className={`w-full rounded-xl border px-3 py-2.5 text-left text-xs transition ${
+                              isSelected
+                                ? 'border-emerald-500/60 bg-emerald-950/30'
+                                : 'border-slate-800 bg-slate-900 hover:bg-slate-800/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-extrabold text-white">
+                                vs {m.opponentName}
+                              </span>
+                              <span className="font-mono font-bold text-emerald-300">
+                                {scoreStr}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
+                              <span>{formatDate(m.createdAt)}</span>
+                              <span>
+                                {pts.length} pts •{' '}
+                                {sc.matchWinner === 'annie'
+                                  ? 'WIN'
+                                  : sc.matchWinner === 'opponent'
+                                  ? 'LOSS'
+                                  : 'In progress'}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedMatch && (
+                      <StatsPanel
+                        playerName={selectedMatch.playerName}
+                        opponentName={selectedMatch.opponentName}
+                        stats={selectedStats}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {tab === 'journal' && (
+              <div className="space-y-2">
+                {data.journals.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                    No journal entries yet.
+                  </p>
+                ) : (
+                  data.journals.map((entry) => {
+                    const physioMeta = PHYSIO_LOCATIONS.find((l) => l.id === entry.physioLocation);
+                    return (
+                      <article
+                        key={entry.id}
+                        className="rounded-2xl border border-slate-800 bg-slate-900 p-3.5 text-xs space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-extrabold text-white">
+                            {formatDate(entry.journalDate)}
+                          </span>
+                          {entry.physioLocation !== 'none' && physioMeta && (
+                            <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                              {physioMeta.shortBadge}
+                            </span>
+                          )}
+                        </div>
+                        {entry.physioNotes && (
+                          <p className="text-slate-200 leading-snug">
+                            <span className="font-bold text-slate-400">Physio: </span>
+                            {entry.physioNotes}
+                          </p>
+                        )}
+                        {entry.practicePlan && (
+                          <p className="text-slate-300 leading-snug">
+                            <span className="font-bold text-sky-300">Plan: </span>
+                            {entry.practicePlan}
+                          </p>
+                        )}
+                        {entry.practiceLog && (
+                          <p className="text-slate-200 leading-snug">
+                            <span className="font-bold text-emerald-300">Actual: </span>
+                            {entry.practiceLog}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {tab === 'lessons' && (
+              <div className="space-y-3">
+                {data.lessons.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                    No lesson notes yet.
+                  </p>
+                ) : (
+                  data.lessons.map((item) => (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2.5 text-xs"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-bold text-emerald-300">
+                            {formatDate(item.sessionDate)}
+                          </span>
+                          <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-bold text-slate-300">
+                            {item.sessionType === 'practice_plan' ? 'Practice Plan' : 'Lesson'}
+                          </span>
+                        </div>
+                        <h3 className="mt-1 text-sm font-extrabold text-white">{item.headline}</h3>
+                      </div>
+
+                      {item.cues.map((cue) => {
+                        const meta = getThemeMeta(cue.theme);
+                        return (
+                          <div
+                            key={cue.id}
+                            className="rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 space-y-1"
+                          >
+                            <span
+                              className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${meta.badgeClass}`}
+                            >
+                              {meta.shortLabel}
+                            </span>
+                            <p className="text-slate-200 leading-relaxed">{cue.text}</p>
+                          </div>
+                        );
+                      })}
+                    </article>
+                  ))
+                )}
+              </div>
+            )}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1920,13 +2370,6 @@ interface LessonsPanelProps {
 
 type ViewMode = 'date' | 'theme';
 
-const DAILY_HABITS = [
-  { id: 'rope', label: 'Jump Rope' },
-  { id: 'squats', label: 'Flat-Foot Slow Squats' },
-  { id: 'sprints', label: 'Timed Short Sprints' },
-  { id: 'water', label: '2 Water Bottles' },
-] as const;
-
 function getTodayIsoDate(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -1946,15 +2389,6 @@ function formatSessionDate(ymd: string): string {
   });
 }
 
-function loadTodayChecks(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(`tennis_notes_physio_${getTodayIsoDate()}`);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
-}
-
 export function LessonsPanel({
   defaultPlayerName,
   lessons,
@@ -1969,9 +2403,6 @@ export function LessonsPanel({
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Daily Physio & Hydration checklist
-  const [habitChecks, setHabitChecks] = useState<Record<string, boolean>>(loadTodayChecks);
-
   // Add / Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1985,23 +2416,12 @@ export function LessonsPanel({
   const [draftCueText, setDraftCueText] = useState('');
   const [rawNotes, setRawNotes] = useState('');
 
-  const toggleHabit = (id: string) => {
-    setHabitChecks((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
-      localStorage.setItem(`tennis_notes_physio_${getTodayIsoDate()}`, JSON.stringify(next));
-      return next;
-    });
-  };
-
-  const completedHabitsCount = DAILY_HABITS.filter((h) => habitChecks[h.id]).length;
-
   const sortedNewestFirst = useMemo(() => {
     return [...lessons]
       .filter((l) => (typeFilter === 'all' ? true : l.sessionType === typeFilter))
       .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
   }, [lessons, typeFilter]);
 
-  // Chronological (oldest -> newest) progression for a single theme
   const themeTimeline = useMemo(() => {
     const entries: {
       lessonId: string;
@@ -2111,45 +2531,7 @@ export function LessonsPanel({
 
   return (
     <div className="space-y-4">
-      {/* 1. Daily Physio & Court Bag Check (Coach Bogdan Must-Dos) */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-              Daily Physio & Bag Check
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Coach Bogdan&apos;s daily movement & hydration must-dos
-            </p>
-          </div>
-          <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-extrabold text-emerald-300">
-            {completedHabitsCount}/{DAILY_HABITS.length} Today
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5 text-xs">
-          {DAILY_HABITS.map((habit) => {
-            const done = Boolean(habitChecks[habit.id]);
-            return (
-              <button
-                key={habit.id}
-                type="button"
-                onClick={() => toggleHabit(habit.id)}
-                className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left font-semibold transition ${
-                  done
-                    ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <span className="text-sm">{done ? '✓' : '○'}</span>
-                <span className="truncate">{habit.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 2. Top Action Bar: View Switcher (By Date vs By Theme) + Add Note */}
+      {/* 1. Top Action Bar: View Switcher (By Date vs By Theme) + Add Note */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs font-bold">
           <button
@@ -2194,7 +2576,7 @@ export function LessonsPanel({
         <span className="font-bold text-emerald-300 shrink-0 ml-2">{pinnedCount} pinned</span>
       </div>
 
-      {/* 3A. BY DATE VIEW (Player-First Cards + Expandable Parent/Drill Notes) */}
+      {/* 2A. BY DATE VIEW */}
       {viewMode === 'date' ? (
         <div className="space-y-3">
           <div className="flex gap-1.5 text-xs">
@@ -2262,7 +2644,6 @@ export function LessonsPanel({
                     />
                   </div>
 
-                  {/* Clear Player Cues */}
                   {item.cues.length > 0 && (
                     <div className="space-y-1.5">
                       {item.cues.map((cue) => {
@@ -2299,7 +2680,6 @@ export function LessonsPanel({
                     </div>
                   )}
 
-                  {/* Collapsible Full Parent / Drill Notes + Edit/Delete Footer */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-xs">
                     {item.rawNotes ? (
                       <button
@@ -2367,7 +2747,7 @@ export function LessonsPanel({
           )}
         </div>
       ) : (
-        /* 3B. BY THEME PROGRESSION VIEW (Skill Evolution Chronologically) */
+        /* 2B. BY THEME PROGRESSION VIEW */
         <div className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
             {LESSON_THEMES.map((theme) => (
@@ -2454,7 +2834,7 @@ export function LessonsPanel({
         </div>
       )}
 
-      {/* 4. Add / Edit Lesson Modal */}
+      {/* 3. Add / Edit Lesson Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs overflow-y-auto">
           <form
@@ -2548,7 +2928,6 @@ export function LessonsPanel({
               />
             </div>
 
-            {/* Tagged Player Cues Builder */}
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <label className="text-[11px] font-semibold uppercase text-slate-400">
                 Clear Player Cues (Pick Theme + Add Short Takeaway)
@@ -2622,7 +3001,7 @@ export function LessonsPanel({
 
             <div className="space-y-1">
               <label className="text-[11px] font-semibold uppercase text-slate-400">
-                Full Coach & Drill Notes (Optional)
+                Full Coach &amp; Drill Notes (Optional)
               </label>
               <textarea
                 rows={4}
@@ -3305,11 +3684,19 @@ export function StatsPanel({ playerName, opponentName, stats }: StatsPanelProps)
 
 ## src/components/SyncModal.tsx
 ```tsx
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  buildCoachShareUrl,
+  createOrRotateCoachShareLink,
+  getCoachShareLink,
+  setCoachShareLinkActive,
+  type CoachShareLink,
+} from '../lib/coachShare';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 interface SyncModalProps {
   userEmail: string | null;
+  defaultPlayerName?: string;
   isSyncing: boolean;
   syncMessage: string | null;
   onClose: () => void;
@@ -3318,6 +3705,7 @@ interface SyncModalProps {
 
 export function SyncModal({
   userEmail,
+  defaultPlayerName = 'Player',
   isSyncing,
   syncMessage,
   onClose,
@@ -3328,6 +3716,32 @@ export function SyncModal({
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+
+  // Read-only coach share link state
+  const [shareLink, setShareLink] = useState<CoachShareLink | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!userEmail || !isSupabaseConfigured) {
+      setShareLink(null);
+      return;
+    }
+
+    let cancelled = false;
+    void getCoachShareLink()
+      .then((link) => {
+        if (!cancelled) setShareLink(link);
+      })
+      .catch(() => {
+        // Ignore silent fetch errors until user interacts
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userEmail]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3356,11 +3770,51 @@ export function SyncModal({
     await supabase.auth.signOut();
   };
 
+  const handleGenerateLink = async () => {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      const link = await createOrRotateCoachShareLink(defaultPlayerName);
+      setShareLink(link);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not generate coach link.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleToggleLink = async () => {
+    if (!shareLink) return;
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      const next = !shareLink.isActive;
+      await setCoachShareLinkActive(next);
+      setShareLink({ ...shareLink, isActive: next });
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not update coach link.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!shareLink) return;
+    setShareError(null);
+    try {
+      await navigator.clipboard.writeText(buildCoachShareUrl(shareLink.token));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setShareError('Clipboard blocked — copy the link manually.');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs">
       <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-sm font-extrabold text-white">Cloud Backup & Sync</h2>
+          <h2 className="text-sm font-extrabold text-white">Cloud Backup &amp; Sync</h2>
           <button
             type="button"
             onClick={onClose}
@@ -3399,6 +3853,65 @@ export function SyncModal({
             >
               {isSyncing ? 'Syncing with Supabase…' : '☁ Sync Now'}
             </button>
+
+            {/* Share with Coach (Read-Only Link) */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-200">Read-Only Coach Link</span>
+                {shareLink && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      shareLink.isActive
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {shareLink.isActive ? 'Active' : 'Paused'}
+                  </span>
+                )}
+              </div>
+
+              {shareError && <p className="text-[11px] text-rose-400">{shareError}</p>}
+
+              {shareLink ? (
+                <>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="flex-1 rounded-lg bg-emerald-400 py-1.5 font-extrabold text-slate-950 hover:bg-emerald-300"
+                    >
+                      {copied ? '✓ Copied!' : 'Copy Coach Link'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={shareBusy}
+                      onClick={() => void handleToggleLink()}
+                      className="rounded-lg border border-slate-700 px-2.5 py-1.5 font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {shareLink.isActive ? 'Pause' : 'Resume'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={shareBusy}
+                    onClick={() => void handleGenerateLink()}
+                    className="w-full text-[11px] font-semibold text-slate-400 hover:text-slate-200 disabled:opacity-50"
+                  >
+                    Rotate link (invalidates old URL)
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={shareBusy}
+                  onClick={() => void handleGenerateLink()}
+                  className="w-full rounded-lg bg-sky-400 py-1.5 font-extrabold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                >
+                  {shareBusy ? 'Creating…' : 'Generate Coach Link'}
+                </button>
+              )}
+            </div>
 
             <button
               type="button"
@@ -3481,9 +3994,699 @@ export function SyncModal({
 }
 ```
 
+## src/components/TrainingPanel.tsx
+```tsx
+import { useEffect, useMemo, useState } from 'react';
+import {
+    PHYSIO_LOCATIONS,
+    PHYSIO_QUICK_CHIPS,
+    type DailyJournalRecord,
+    type PhysioLocation,
+    type PracticeEntryMode,
+} from '../types/journal';
+
+interface TrainingPanelProps {
+    defaultPlayerName: string;
+    journals: DailyJournalRecord[];
+    onSaveJournal: (
+        draft: Omit<DailyJournalRecord, 'id' | 'syncStatus' | 'createdAt' | 'updatedAt'>,
+        existingId?: string
+    ) => Promise<void>;
+    onDeleteJournal: (journalId: string) => Promise<void>;
+}
+
+const PHYSIO_CHIPS_STORAGE_KEY = 'tennis_notes_physio_chips';
+
+function loadPhysioChips(): string[] {
+    try {
+        const raw = localStorage.getItem(PHYSIO_CHIPS_STORAGE_KEY);
+        if (!raw) return [...PHYSIO_QUICK_CHIPS];
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            const valid = parsed
+                .filter((x): x is string => typeof x === 'string')
+                .map((s) => s.trim())
+                .filter(Boolean);
+            return valid;
+        }
+    } catch {
+        // Fall back to default chips if storage is unavailable or corrupted
+    }
+    return [...PHYSIO_QUICK_CHIPS];
+}
+
+function savePhysioChips(chips: string[]): void {
+    localStorage.setItem(PHYSIO_CHIPS_STORAGE_KEY, JSON.stringify(chips));
+}
+
+function getTodayIsoDate(): string {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function shiftIsoDate(ymd: string, deltaDays: number): string {
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return getTodayIsoDate();
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() + deltaDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function formatJournalDate(ymd: string, todayYmd: string): string {
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    const base = d.toLocaleDateString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+    });
+    if (ymd === todayYmd) return `Today • ${base}`;
+    if (ymd === shiftIsoDate(todayYmd, 1)) return `Tomorrow • ${base}`;
+    if (ymd === shiftIsoDate(todayYmd, -1)) return `Yesterday • ${base}`;
+    return base;
+}
+
+export function TrainingPanel({
+    defaultPlayerName,
+    journals,
+    onSaveJournal,
+    onDeleteJournal,
+}: TrainingPanelProps) {
+    const todayYmd = getTodayIsoDate();
+    const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
+    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+    // Customizable physio capsule tags
+    const [physioChips, setPhysioChips] = useState<string[]>(loadPhysioChips);
+    const [isEditingChips, setIsEditingChips] = useState(false);
+    const [newChipInput, setNewChipInput] = useState('');
+
+    const existingEntry = useMemo(() => {
+        const matches = journals
+            .filter((j) => j.journalDate === selectedDate)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        return matches[0] ?? null;
+    }, [journals, selectedDate]);
+
+    const [physioLocation, setPhysioLocation] = useState<PhysioLocation>('none');
+    const [physioNotes, setPhysioNotes] = useState('');
+    const [hasPractice, setHasPractice] = useState(false);
+    const [practiceMode, setPracticeMode] = useState<PracticeEntryMode>('plan');
+    const [practicePlan, setPracticePlan] = useState('');
+    const [practiceLog, setPracticeLog] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
+
+    useEffect(() => {
+        if (existingEntry) {
+            setPhysioLocation(existingEntry.physioLocation);
+            setPhysioNotes(existingEntry.physioNotes);
+            setHasPractice(existingEntry.hasPractice);
+            setPracticeMode(existingEntry.practiceMode);
+            setPracticePlan(existingEntry.practicePlan);
+            setPracticeLog(existingEntry.practiceLog);
+        } else {
+            setPhysioLocation('none');
+            setPhysioNotes('');
+            setHasPractice(false);
+            setPracticeMode('plan');
+            setPracticePlan('');
+            setPracticeLog('');
+        }
+    }, [selectedDate, existingEntry?.id, existingEntry?.updatedAt]);
+
+    const sortedRecentJournals = useMemo(() => {
+        return [...journals].sort(
+            (a, b) =>
+                b.journalDate.localeCompare(a.journalDate) || b.updatedAt.localeCompare(a.updatedAt)
+        );
+    }, [journals]);
+
+    const hasAnyContent =
+        physioLocation !== 'none' ||
+        physioNotes.trim().length > 0 ||
+        hasPractice ||
+        practicePlan.trim().length > 0 ||
+        practiceLog.trim().length > 0;
+
+    const isDirty = useMemo(() => {
+        if (!existingEntry) return hasAnyContent;
+        return (
+            physioLocation !== existingEntry.physioLocation ||
+            physioNotes !== existingEntry.physioNotes ||
+            hasPractice !== existingEntry.hasPractice ||
+            practiceMode !== existingEntry.practiceMode ||
+            practicePlan !== existingEntry.practicePlan ||
+            practiceLog !== existingEntry.practiceLog
+        );
+    }, [
+        existingEntry,
+        hasAnyContent,
+        physioLocation,
+        physioNotes,
+        hasPractice,
+        practiceMode,
+        practicePlan,
+        practiceLog,
+    ]);
+
+    const handleQuickChip = (chip: string) => {
+        if (physioLocation === 'none') {
+            setPhysioLocation('home');
+        }
+        setPhysioNotes((prev) => {
+            const trimmed = prev.trim();
+            if (!trimmed) return chip;
+            if (trimmed.toLowerCase().includes(chip.toLowerCase())) return prev;
+            return `${trimmed} • ${chip}`;
+        });
+    };
+
+    const handleCreateChip = () => {
+        const trimmed = newChipInput.trim();
+        if (!trimmed) return;
+        const exists = physioChips.some((c) => c.toLowerCase() === trimmed.toLowerCase());
+        if (exists) {
+            setNewChipInput('');
+            return;
+        }
+        const next = [...physioChips, trimmed];
+        setPhysioChips(next);
+        savePhysioChips(next);
+        setNewChipInput('');
+    };
+
+    const handleDeleteChip = (chipToRemove: string) => {
+        const next = physioChips.filter((c) => c !== chipToRemove);
+        setPhysioChips(next);
+        savePhysioChips(next);
+    };
+
+    const handleResetChips = () => {
+        const defaults = [...PHYSIO_QUICK_CHIPS];
+        setPhysioChips(defaults);
+        savePhysioChips(defaults);
+    };
+
+    const handlePhysioTextChange = (val: string) => {
+        setPhysioNotes(val);
+        if (val.trim().length > 0 && physioLocation === 'none') {
+            setPhysioLocation('home');
+        }
+    };
+
+    const handleSave = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!isDirty && existingEntry) return;
+        setIsSaving(true);
+        try {
+            await onSaveJournal(
+                {
+                    playerName: existingEntry?.playerName || defaultPlayerName,
+                    journalDate: selectedDate,
+                    physioLocation,
+                    physioNotes: physioNotes.trim(),
+                    hasPractice,
+                    practiceMode,
+                    practicePlan: practicePlan.trim(),
+                    practiceLog: practiceLog.trim(),
+                },
+                existingEntry?.id
+            );
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    return (
+        <div className="space-y-4">
+            {/* 1. Daily Journal Editor Card */}
+            <form
+                onSubmit={(e) => void handleSave(e)}
+                className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-4"
+            >
+                {/* Card Header + Date Stepper */}
+                <div className="space-y-2.5 border-b border-slate-800/80 pb-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-sm font-extrabold text-white">Daily Journal</h2>
+                            <p className="text-[11px] text-slate-400">
+                                Quick physio set &amp; practice plan vs. reality
+                            </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                            {selectedDate !== todayYmd && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedDate(todayYmd)}
+                                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-slate-700"
+                                >
+                                    Today
+                                </button>
+                            )}
+                            {existingEntry && (
+                                <span
+                                    title={existingEntry.syncStatus === 'synced' ? 'Synced' : 'Saved locally'}
+                                    className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold text-slate-300"
+                                >
+                                    <span
+                                        className={`h-1.5 w-1.5 rounded-full ${existingEntry.syncStatus === 'synced' ? 'bg-emerald-400' : 'bg-amber-400'
+                                            }`}
+                                    />
+                                    {isDirty ? 'Edited' : 'Logged'}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Date Stepper Row */}
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-1.5">
+                        <button
+                            type="button"
+                            onClick={() => setSelectedDate((d) => shiftIsoDate(d, -1))}
+                            className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-slate-300 hover:bg-slate-800"
+                            aria-label="Previous day"
+                        >
+                            ◀
+                        </button>
+
+                        <label className="relative flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-1 text-xs font-extrabold text-emerald-300">
+                            <span>{formatJournalDate(selectedDate, todayYmd)}</span>
+                            <input
+                                type="date"
+                                value={selectedDate}
+                                onChange={(e) => {
+                                    if (e.target.value) setSelectedDate(e.target.value);
+                                }}
+                                className="sr-only"
+                            />
+                        </label>
+
+                        <button
+                            type="button"
+                            onClick={() => setSelectedDate((d) => shiftIsoDate(d, 1))}
+                            className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-slate-300 hover:bg-slate-800"
+                            aria-label="Next day"
+                        >
+                            ▶
+                        </button>
+                    </div>
+                </div>
+
+                {/* Section A: Off-Court Physio (Home / Gym) */}
+                <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                            Physio Set
+                        </span>
+
+                        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/70 p-0.5 text-[11px] font-bold">
+                            {PHYSIO_LOCATIONS.map((loc) => (
+                                <button
+                                    key={loc.id}
+                                    type="button"
+                                    onClick={() => setPhysioLocation(loc.id)}
+                                    className={`rounded-lg px-2.5 py-1 transition ${physioLocation === loc.id
+                                            ? loc.id === 'none'
+                                                ? 'bg-slate-800 text-slate-200'
+                                                : 'bg-emerald-400 text-slate-950'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                >
+                                    {loc.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Capsule Tags Row + Edit Toggle */}
+                    <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {physioChips.map((chip) =>
+                                isEditingChips ? (
+                                    <span
+                                        key={chip}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/60 pl-2.5 pr-1 py-1 text-[11px] font-semibold text-slate-200"
+                                    >
+                                        <span>{chip}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteChip(chip)}
+                                            aria-label={`Delete ${chip}`}
+                                            className="rounded px-1 text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ) : (
+                                    <button
+                                        key={chip}
+                                        type="button"
+                                        onClick={() => handleQuickChip(chip)}
+                                        className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800"
+                                    >
+                                        + {chip}
+                                    </button>
+                                )
+                            )}
+
+                            <button
+                                type="button"
+                                onClick={() => setIsEditingChips((prev) => !prev)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${isEditingChips
+                                        ? 'bg-sky-400 text-slate-950'
+                                        : 'border border-dashed border-slate-700 text-slate-400 hover:text-slate-200'
+                                    }`}
+                            >
+                                {isEditingChips ? 'Done' : '✎ Edit tags'}
+                            </button>
+                        </div>
+
+                        {isEditingChips && (
+                            <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                                <input
+                                    type="text"
+                                    value={newChipInput}
+                                    onChange={(e) => setNewChipInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleCreateChip();
+                                        }
+                                    }}
+                                    placeholder="New routine movement tag…"
+                                    className="flex-1 min-w-0 rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={handleCreateChip}
+                                    disabled={!newChipInput.trim()}
+                                    className="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+                                >
+                                    + Add
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleResetChips}
+                                    title="Restore default physio tags"
+                                    className="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] font-semibold text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                                >
+                                    Reset
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    <input
+                        type="text"
+                        value={physioNotes}
+                        onChange={(e) => handlePhysioTextChange(e.target.value)}
+                        placeholder="Brief set done (e.g. 3×2m rope + 3×12 slow flat-foot squats)…"
+                        className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+                    />
+                </div>
+
+                {/* Section B: Tennis Practice (Off | Plan | Log Switch) */}
+                <div className="space-y-2.5 border-t border-slate-800/80 pt-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                            🎾 Tennis Practice
+                        </span>
+
+                        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/70 p-0.5 text-[11px] font-bold">
+                            <button
+                                type="button"
+                                onClick={() => setHasPractice(false)}
+                                className={`rounded-lg px-2.5 py-1 transition ${!hasPractice
+                                        ? 'bg-slate-800 text-slate-200'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                            >
+                                Off
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setHasPractice(true);
+                                    setPracticeMode('plan');
+                                }}
+                                className={`rounded-lg px-3 py-1 transition ${hasPractice && practiceMode === 'plan'
+                                        ? 'bg-sky-400 text-slate-950'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                            >
+                                📋 Plan
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setHasPractice(true);
+                                    setPracticeMode('log');
+                                }}
+                                className={`rounded-lg px-3 py-1 transition ${hasPractice && practiceMode === 'log'
+                                        ? 'bg-emerald-400 text-slate-950'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                            >
+                                ✓ Log
+                            </button>
+                        </div>
+                    </div>
+
+                    {hasPractice && (
+                        <div className="space-y-2">
+                            {practiceMode === 'plan' ? (
+                                <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between text-[11px]">
+                                        <span className="font-bold text-sky-300">
+                                            Practice Plan — What&apos;s the focus?
+                                        </span>
+                                        {practiceLog.trim() && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setPracticeMode('log')}
+                                                className="font-semibold text-emerald-300 hover:underline"
+                                            >
+                                                View Log →
+                                            </button>
+                                        )}
+                                    </div>
+                                    <textarea
+                                        rows={2}
+                                        value={practicePlan}
+                                        onChange={(e) => setPracticePlan(e.target.value)}
+                                        placeholder="e.g. 20m crosscourt BH spacing + 15m slow-mo serve checkpoints…"
+                                        className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                                    />
+                                </div>
+                            ) : (
+                                <div className="space-y-2">
+                                    {practicePlan.trim() ? (
+                                        <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+                                            <div className="min-w-0">
+                                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+                                                    Planned Focus
+                                                </span>
+                                                <p className="text-slate-300 leading-snug">{practicePlan}</p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setPracticeMode('plan')}
+                                                className="shrink-0 text-[11px] font-semibold text-sky-300 hover:underline"
+                                            >
+                                                Edit Plan
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                            <span>No pre-practice plan saved for this day.</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setPracticeMode('plan')}
+                                                className="font-semibold text-sky-300 hover:underline"
+                                            >
+                                                + Add Plan
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <div className="space-y-1">
+                                        <span className="block text-[11px] font-bold text-emerald-300">
+                                            Practice Log — What actually happened?
+                                        </span>
+                                        <textarea
+                                            rows={2}
+                                            value={practiceLog}
+                                            onChange={(e) => setPracticeLog(e.target.value)}
+                                            placeholder="e.g. Nailed BH tick-mark drop early; rushed recovery on wide forehands…"
+                                            className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Save Bar */}
+                <button
+                    type="submit"
+                    disabled={isSaving || (!isDirty && Boolean(existingEntry)) || !hasAnyContent}
+                    className={`w-full rounded-xl py-2.5 text-xs font-extrabold transition ${isDirty && hasAnyContent
+                            ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                            : 'bg-slate-800 text-slate-400 disabled:opacity-60'
+                        }`}
+                >
+                    {isSaving
+                        ? 'Saving…'
+                        : existingEntry && !isDirty
+                            ? '✓ Saved in Daily Journal'
+                            : 'Save Daily Journal'}
+                </button>
+            </form>
+
+            {/* 2. Recent Journal History */}
+            <section className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                        Recent Journal ({sortedRecentJournals.length})
+                    </h3>
+                    <span className="text-[11px] text-slate-400">Tap a day to view or flip Plan → Log</span>
+                </div>
+
+                {sortedRecentJournals.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center space-y-1">
+                        <p className="text-xs font-bold text-slate-200">No journal entries yet</p>
+                        <p className="text-[11px] text-slate-400">
+                            Log a quick Home/Gym physio set or tomorrow&apos;s practice plan above.
+                        </p>
+                    </div>
+                ) : (
+                    <div className="space-y-2">
+                        {sortedRecentJournals.slice(0, 20).map((entry) => {
+                            const isSelected = entry.journalDate === selectedDate;
+                            const isConfirming = confirmDeleteId === entry.id;
+                            const physioMeta = PHYSIO_LOCATIONS.find((l) => l.id === entry.physioLocation);
+
+                            return (
+                                <article
+                                    key={entry.id}
+                                    onClick={() => setSelectedDate(entry.journalDate)}
+                                    className={`cursor-pointer rounded-2xl border p-3.5 text-xs space-y-2 transition ${isSelected
+                                            ? 'border-emerald-500/50 bg-emerald-950/30'
+                                            : 'border-slate-800 bg-slate-900 hover:bg-slate-800/60'
+                                        }`}
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="font-extrabold text-white">
+                                                {formatJournalDate(entry.journalDate, todayYmd)}
+                                            </span>
+
+                                            {entry.physioLocation !== 'none' && physioMeta && (
+                                                <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                                                    {physioMeta.shortBadge}
+                                                </span>
+                                            )}
+
+                                            {entry.hasPractice && (
+                                                <span
+                                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${entry.practiceMode === 'log'
+                                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                                            : 'bg-sky-500/20 text-sky-300'
+                                                        }`}
+                                                >
+                                                    {entry.practiceMode === 'log' ? '✓ Practice Log' : '📋 Practice Plan'}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div
+                                            className="flex items-center gap-1.5"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            {isConfirming ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            void onDeleteJournal(entry.id);
+                                                            setConfirmDeleteId(null);
+                                                        }}
+                                                        className="rounded-lg bg-rose-500 px-2 py-0.5 text-[11px] font-extrabold text-white"
+                                                    >
+                                                        Confirm
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setConfirmDeleteId(null)}
+                                                        className="rounded-lg border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmDeleteId(entry.id)}
+                                                    className="rounded-lg px-2 py-0.5 text-[11px] font-semibold text-slate-400 hover:text-rose-300"
+                                                >
+                                                    Delete
+                                                </button>
+                                            )}
+                                            <span
+                                                title={entry.syncStatus === 'synced' ? 'Synced' : 'Pending sync'}
+                                                className={`h-2 w-2 rounded-full ${entry.syncStatus === 'synced' ? 'bg-emerald-400' : 'bg-amber-400'
+                                                    }`}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    {entry.physioNotes && (
+                                        <p className="text-slate-200 leading-snug">
+                                            <span className="font-bold text-slate-400">Physio: </span>
+                                            {entry.physioNotes}
+                                        </p>
+                                    )}
+
+                                    {entry.hasPractice && (entry.practicePlan || entry.practiceLog) && (
+                                        <div className="space-y-1 border-t border-slate-800/60 pt-1.5">
+                                            {entry.practicePlan && (
+                                                <p className="text-slate-300 leading-snug">
+                                                    <span className="font-bold text-sky-300">Plan: </span>
+                                                    {entry.practicePlan}
+                                                </p>
+                                            )}
+                                            {entry.practiceLog && (
+                                                <p className="text-slate-200 leading-snug">
+                                                    <span className="font-bold text-emerald-300">Actual: </span>
+                                                    {entry.practiceLog}
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                </article>
+                            );
+                        })}
+                    </div>
+                )}
+            </section>
+        </div>
+    );
+}
+```
+
 ## src/db/dexie.ts
 ```ts
 import Dexie, { type Table } from 'dexie';
+import type { DailyJournalRecord } from '../types/journal';
 import type { LessonNoteRecord } from '../types/lesson';
 import type { MatchRecord, PointEvent } from '../types/match';
 
@@ -3491,6 +4694,7 @@ class TennisNotesDB extends Dexie {
   matches!: Table<MatchRecord, string>;
   points!: Table<PointEvent, string>;
   lessons!: Table<LessonNoteRecord, string>;
+  journals!: Table<DailyJournalRecord, string>;
 
   constructor() {
     super('TennisNotesDB');
@@ -3504,6 +4708,13 @@ class TennisNotesDB extends Dexie {
       matches: 'id, status, syncStatus, createdAt',
       points: 'id, matchId, seq, [matchId+seq]',
       lessons: 'id, sessionDate, syncStatus, createdAt',
+    });
+
+    this.version(3).stores({
+      matches: 'id, status, syncStatus, createdAt',
+      points: 'id, matchId, seq, [matchId+seq]',
+      lessons: 'id, sessionDate, syncStatus, createdAt',
+      journals: 'id, journalDate, syncStatus, createdAt',
     });
   }
 }
@@ -4852,6 +6063,219 @@ html[data-theme="usopen"] input::placeholder {
 }
 ```
 
+## src/lib/coachShare.ts
+```ts
+import type { DailyJournalRecord, PhysioLocation, PracticeEntryMode } from '../types/journal';
+import type { LessonCue, LessonNoteRecord, LessonSessionType } from '../types/lesson';
+import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from '../types/match';
+import { supabase } from './supabase';
+
+export interface CoachShareLink {
+  id: string;
+  token: string;
+  playerName: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface SharedCoachPayload {
+  playerName: string;
+  matches: MatchRecord[];
+  points: PointEvent[];
+  lessons: LessonNoteRecord[];
+  journals: DailyJournalRecord[];
+}
+
+function generateShareToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function buildCoachShareUrl(token: string): string {
+  return `${window.location.origin}/?coach=${encodeURIComponent(token)}`;
+}
+
+export async function getCoachShareLink(): Promise<CoachShareLink | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('coach_share_links')
+    .select('id, token, player_name, is_active, updated_at')
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  return {
+    id: data.id,
+    token: data.token,
+    playerName: data.player_name,
+    isActive: Boolean(data.is_active),
+    updatedAt: data.updated_at,
+  };
+}
+
+export async function createOrRotateCoachShareLink(playerName: string): Promise<CoachShareLink> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) throw new Error('Please sign in first.');
+
+  const now = new Date().toISOString();
+  const token = generateShareToken();
+
+  const { data, error } = await supabase
+    .from('coach_share_links')
+    .upsert(
+      {
+        user_id: session.user.id,
+        token,
+        player_name: playerName.trim() || 'Player',
+        is_active: true,
+        updated_at: now,
+      },
+      { onConflict: 'user_id' }
+    )
+    .select('id, token, player_name, is_active, updated_at')
+    .single();
+
+  if (error) throw error;
+
+  return {
+    id: data.id,
+    token: data.token,
+    playerName: data.player_name,
+    isActive: Boolean(data.is_active),
+    updatedAt: data.updated_at,
+  };
+}
+
+export async function setCoachShareLinkActive(isActive: boolean): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) throw new Error('Please sign in first.');
+
+  const { error } = await supabase
+    .from('coach_share_links')
+    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .eq('user_id', session.user.id);
+
+  if (error) throw error;
+}
+
+export async function fetchSharedCoachData(token: string): Promise<SharedCoachPayload | null> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  const { data, error } = await supabase.rpc('get_shared_coach_data', { p_token: token });
+  if (error) throw error;
+  if (!data) return null;
+
+  const raw = data as {
+    player_name: string;
+    matches: Array<{
+      id: string;
+      player_name: string;
+      opponent_name: string;
+      format: 'fast4_no_ad';
+      starting_server: PlayerSide;
+      status: 'in_progress' | 'completed';
+      created_at: string;
+      updated_at: string;
+    }>;
+    points: Array<{
+      id: string;
+      match_id: string;
+      seq: number;
+      winner: PlayerSide;
+      server: PlayerSide;
+      details: PointDetails;
+      voided: boolean;
+      created_at: string;
+    }>;
+    lessons: Array<{
+      id: string;
+      player_name: string;
+      coach_name: string;
+      session_date: string;
+      session_type: LessonSessionType;
+      headline: string;
+      cues: LessonCue[];
+      raw_notes: string;
+      created_at: string;
+      updated_at: string;
+    }>;
+    journals: Array<{
+      id: string;
+      player_name: string;
+      journal_date: string;
+      physio_location: PhysioLocation;
+      physio_notes: string;
+      has_practice: boolean;
+      practice_mode: PracticeEntryMode;
+      practice_plan: string;
+      practice_log: string;
+      created_at: string;
+      updated_at: string;
+    }>;
+  };
+
+  return {
+    playerName: raw.player_name,
+    matches: (raw.matches ?? []).map((m) => ({
+      id: m.id,
+      playerName: m.player_name,
+      opponentName: m.opponent_name,
+      format: m.format,
+      startingServer: m.starting_server,
+      status: m.status,
+      syncStatus: 'synced',
+      createdAt: m.created_at,
+      updatedAt: m.updated_at,
+    })),
+    points: (raw.points ?? []).map((p) => ({
+      id: p.id,
+      matchId: p.match_id,
+      seq: p.seq,
+      winner: p.winner,
+      server: p.server,
+      details: p.details,
+      voided: p.voided || undefined,
+      createdAt: p.created_at,
+    })),
+    lessons: (raw.lessons ?? []).map((l) => ({
+      id: l.id,
+      playerName: l.player_name,
+      coachName: l.coach_name,
+      sessionDate: l.session_date,
+      sessionType: l.session_type,
+      headline: l.headline,
+      cues: Array.isArray(l.cues) ? l.cues : [],
+      rawNotes: l.raw_notes ?? '',
+      syncStatus: 'synced',
+      createdAt: l.created_at,
+      updatedAt: l.updated_at,
+    })),
+    journals: (raw.journals ?? []).map((j) => ({
+      id: j.id,
+      playerName: j.player_name,
+      journalDate: j.journal_date,
+      physioLocation: j.physio_location ?? 'none',
+      physioNotes: j.physio_notes ?? '',
+      hasPractice: Boolean(j.has_practice),
+      practiceMode: j.practice_mode ?? 'plan',
+      practicePlan: j.practice_plan ?? '',
+      practiceLog: j.practice_log ?? '',
+      syncStatus: 'synced',
+      createdAt: j.created_at,
+      updatedAt: j.updated_at,
+    })),
+  };
+}
+```
+
 ## src/lib/supabase.ts
 ```ts
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -4902,6 +6326,11 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 ## src/lib/syncService.ts
 ```ts
 import { db } from '../db/dexie';
+import type {
+  DailyJournalRecord,
+  PhysioLocation,
+  PracticeEntryMode,
+} from '../types/journal';
 import type { LessonCue, LessonNoteRecord, LessonSessionType } from '../types/lesson';
 import type { MatchRecord, PlayerSide, PointDetails, PointEvent } from '../types/match';
 import { supabase } from './supabase';
@@ -4912,6 +6341,8 @@ export interface SyncSummary {
   pulledMatches: number;
   pushedLessons: number;
   pulledLessons: number;
+  pushedJournals: number;
+  pulledJournals: number;
 }
 
 interface MatchRow {
@@ -4949,8 +6380,23 @@ interface LessonNoteRow {
   updated_at: string;
 }
 
+interface DailyJournalRow {
+  id: string;
+  player_name: string;
+  journal_date: string;
+  physio_location: PhysioLocation;
+  physio_notes: string;
+  has_practice: boolean;
+  practice_mode: PracticeEntryMode;
+  practice_plan: string;
+  practice_log: string;
+  created_at: string;
+  updated_at: string;
+}
+
 const PENDING_MATCH_DELETES_KEY = 'tennis_notes_pending_cloud_deletes';
 const PENDING_LESSON_DELETES_KEY = 'tennis_notes_pending_lesson_deletes';
+const PENDING_JOURNAL_DELETES_KEY = 'tennis_notes_pending_journal_deletes';
 
 function getStoredIds(key: string): string[] {
   try {
@@ -4983,6 +6429,12 @@ async function deleteMatchFromCloud(matchId: string): Promise<void> {
 async function deleteLessonFromCloud(lessonId: string): Promise<void> {
   if (!supabase) throw new Error('Supabase not configured');
   const { error } = await supabase.from('lesson_notes').delete().eq('id', lessonId);
+  if (error) throw error;
+}
+
+async function deleteJournalFromCloud(journalId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { error } = await supabase.from('daily_journals').delete().eq('id', journalId);
   if (error) throw error;
 }
 
@@ -5041,6 +6493,50 @@ export async function deleteLessonEverywhere(
   }
 }
 
+export async function deleteJournalEverywhere(
+  journalId: string
+): Promise<{ cloudDeleted: boolean }> {
+  await db.journals.delete(journalId);
+
+  if (!supabase) return { cloudDeleted: false };
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) return { cloudDeleted: false };
+
+  try {
+    await deleteJournalFromCloud(journalId);
+    saveStoredIds(
+      PENDING_JOURNAL_DELETES_KEY,
+      getStoredIds(PENDING_JOURNAL_DELETES_KEY).filter((id) => id !== journalId)
+    );
+    return { cloudDeleted: true };
+  } catch {
+    saveStoredIds(PENDING_JOURNAL_DELETES_KEY, [
+      ...getStoredIds(PENDING_JOURNAL_DELETES_KEY),
+      journalId,
+    ]);
+    return { cloudDeleted: false };
+  }
+}
+
+async function flushDeletes(
+  storageKey: string,
+  cloudDeleteFn: (id: string) => Promise<void>
+): Promise<Set<string>> {
+  const pending = getStoredIds(storageKey);
+  const stillPending: string[] = [];
+  for (const id of pending) {
+    try {
+      await cloudDeleteFn(id);
+    } catch {
+      stillPending.push(id);
+    }
+  }
+  saveStoredIds(storageKey, stillPending);
+  return new Set(stillPending);
+}
+
 export async function syncWithSupabase(): Promise<SyncSummary> {
   if (!supabase) {
     throw new Error('Supabase keys are missing. Check .env.local.');
@@ -5058,30 +6554,13 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
 
   const userId = session.user.id;
 
-  // 0. FLUSH PENDING DELETIONS (Matches & Lessons)
-  const pendingMatchDeletes = getStoredIds(PENDING_MATCH_DELETES_KEY);
-  const stillPendingMatchDeletes: string[] = [];
-  for (const delId of pendingMatchDeletes) {
-    try {
-      await deleteMatchFromCloud(delId);
-    } catch {
-      stillPendingMatchDeletes.push(delId);
-    }
-  }
-  saveStoredIds(PENDING_MATCH_DELETES_KEY, stillPendingMatchDeletes);
-  const blockedMatchSet = new Set(stillPendingMatchDeletes);
-
-  const pendingLessonDeletes = getStoredIds(PENDING_LESSON_DELETES_KEY);
-  const stillPendingLessonDeletes: string[] = [];
-  for (const delId of pendingLessonDeletes) {
-    try {
-      await deleteLessonFromCloud(delId);
-    } catch {
-      stillPendingLessonDeletes.push(delId);
-    }
-  }
-  saveStoredIds(PENDING_LESSON_DELETES_KEY, stillPendingLessonDeletes);
-  const blockedLessonSet = new Set(stillPendingLessonDeletes);
+  // 0. FLUSH PENDING DELETIONS
+  const blockedMatchSet = await flushDeletes(PENDING_MATCH_DELETES_KEY, deleteMatchFromCloud);
+  const blockedLessonSet = await flushDeletes(PENDING_LESSON_DELETES_KEY, deleteLessonFromCloud);
+  const blockedJournalSet = await flushDeletes(
+    PENDING_JOURNAL_DELETES_KEY,
+    deleteJournalFromCloud
+  );
 
   // 1. PUSH MATCHES & POINTS
   const allLocalMatches = await db.matches.toArray();
@@ -5163,7 +6642,37 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
     );
   }
 
-  // 3. PULL MATCHES & POINTS
+  // 3. PUSH DAILY JOURNALS
+  const allLocalJournals = await db.journals.toArray();
+  const unsyncedJournals = allLocalJournals.filter((j) => j.syncStatus !== 'synced');
+
+  if (unsyncedJournals.length > 0) {
+    const journalRows = unsyncedJournals.map((j) => ({
+      id: j.id,
+      user_id: userId,
+      player_name: j.playerName,
+      journal_date: j.journalDate,
+      physio_location: j.physioLocation,
+      physio_notes: j.physioNotes,
+      has_practice: j.hasPractice,
+      practice_mode: j.practiceMode,
+      practice_plan: j.practicePlan,
+      practice_log: j.practiceLog,
+      created_at: j.createdAt,
+      updated_at: j.updatedAt,
+    }));
+
+    const { error: journalUpsertErr } = await supabase
+      .from('daily_journals')
+      .upsert(journalRows, { onConflict: 'id' });
+    if (journalUpsertErr) throw journalUpsertErr;
+
+    await Promise.all(
+      unsyncedJournals.map((j) => db.journals.update(j.id, { syncStatus: 'synced' }))
+    );
+  }
+
+  // 4. PULL MATCHES & POINTS
   const { data: remoteMatches, error: pullMatchesErr } = await supabase
     .from('matches')
     .select('id, player_name, opponent_name, format, starting_server, status, created_at, updated_at')
@@ -5228,7 +6737,7 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
     }
   }
 
-  // 4. PULL LESSON NOTES
+  // 5. PULL LESSON NOTES
   const { data: remoteLessons, error: pullLessonsErr } = await supabase
     .from('lesson_notes')
     .select(
@@ -5271,12 +6780,58 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
     }
   }
 
+  // 6. PULL DAILY JOURNALS
+  const { data: remoteJournals, error: pullJournalsErr } = await supabase
+    .from('daily_journals')
+    .select(
+      'id, player_name, journal_date, physio_location, physio_notes, has_practice, practice_mode, practice_plan, practice_log, created_at, updated_at'
+    )
+    .order('journal_date', { ascending: false })
+    .limit(200);
+  if (pullJournalsErr) throw pullJournalsErr;
+
+  let pulledJournalsCount = 0;
+  const typedRemoteJournals = ((remoteJournals ?? []) as DailyJournalRow[]).filter(
+    (rj) => !blockedJournalSet.has(rj.id)
+  );
+
+  if (typedRemoteJournals.length > 0) {
+    const localJournalMap = new Map((await db.journals.toArray()).map((j) => [j.id, j]));
+
+    for (const rj of typedRemoteJournals) {
+      const existing = localJournalMap.get(rj.id);
+      if (
+        !existing ||
+        (existing.syncStatus === 'synced' && rj.updated_at > existing.updatedAt)
+      ) {
+        const record: DailyJournalRecord = {
+          id: rj.id,
+          playerName: rj.player_name,
+          journalDate: rj.journal_date,
+          physioLocation: rj.physio_location ?? 'none',
+          physioNotes: rj.physio_notes ?? '',
+          hasPractice: Boolean(rj.has_practice),
+          practiceMode: rj.practice_mode ?? 'plan',
+          practicePlan: rj.practice_plan ?? '',
+          practiceLog: rj.practice_log ?? '',
+          syncStatus: 'synced',
+          createdAt: rj.created_at,
+          updatedAt: rj.updated_at,
+        };
+        await db.journals.put(record);
+        if (!existing) pulledJournalsCount += 1;
+      }
+    }
+  }
+
   return {
     pushedMatches: unsyncedMatches.length,
     pushedPoints: pushedPointsCount,
     pulledMatches: pulledMatchesCount,
     pushedLessons: unsyncedLessons.length,
     pulledLessons: pulledLessonsCount,
+    pushedJournals: unsyncedJournals.length,
+    pulledJournals: pulledJournalsCount,
   };
 }
 ```
@@ -5293,6 +6848,46 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 )
+```
+
+## src/types/journal.ts
+```ts
+export type PhysioLocation = 'none' | 'home' | 'gym' | 'both';
+
+export type PracticeEntryMode = 'plan' | 'log';
+
+export interface DailyJournalRecord {
+  id: string;
+  playerName: string;
+  journalDate: string; // YYYY-MM-DD
+  physioLocation: PhysioLocation;
+  physioNotes: string;
+  hasPractice: boolean;
+  practiceMode: PracticeEntryMode;
+  practicePlan: string;
+  practiceLog: string;
+  syncStatus: 'local_only' | 'pending' | 'synced';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const PHYSIO_LOCATIONS: {
+  id: PhysioLocation;
+  label: string;
+  shortBadge: string;
+}[] = [
+  { id: 'none', label: 'Off', shortBadge: 'Rest' },
+  { id: 'home', label: '🏠 Home', shortBadge: '🏠 Home' },
+  { id: 'gym', label: '🏋️ Gym', shortBadge: '🏋️ Gym' },
+  { id: 'both', label: 'Home + Gym', shortBadge: '🏠+🏋️ Both' },
+];
+
+export const PHYSIO_QUICK_CHIPS = [
+  'Jump Rope',
+  'Flat-Foot Squats',
+  'Timed Sprints',
+  'Core & Mobility',
+] as const;
 ```
 
 ## src/types/lesson.ts

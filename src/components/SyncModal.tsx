@@ -1,8 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  buildCoachShareUrl,
+  createOrRotateCoachShareLink,
+  getCoachShareLink,
+  setCoachShareLinkActive,
+  type CoachShareLink,
+} from '../lib/coachShare';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 interface SyncModalProps {
   userEmail: string | null;
+  defaultPlayerName?: string;
   isSyncing: boolean;
   syncMessage: string | null;
   onClose: () => void;
@@ -11,6 +19,7 @@ interface SyncModalProps {
 
 export function SyncModal({
   userEmail,
+  defaultPlayerName = 'Player',
   isSyncing,
   syncMessage,
   onClose,
@@ -21,6 +30,32 @@ export function SyncModal({
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+
+  // Read-only coach share link state
+  const [shareLink, setShareLink] = useState<CoachShareLink | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!userEmail || !isSupabaseConfigured) {
+      setShareLink(null);
+      return;
+    }
+
+    let cancelled = false;
+    void getCoachShareLink()
+      .then((link) => {
+        if (!cancelled) setShareLink(link);
+      })
+      .catch(() => {
+        // Ignore silent fetch errors until user interacts
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userEmail]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,11 +84,51 @@ export function SyncModal({
     await supabase.auth.signOut();
   };
 
+  const handleGenerateLink = async () => {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      const link = await createOrRotateCoachShareLink(defaultPlayerName);
+      setShareLink(link);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not generate coach link.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleToggleLink = async () => {
+    if (!shareLink) return;
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      const next = !shareLink.isActive;
+      await setCoachShareLinkActive(next);
+      setShareLink({ ...shareLink, isActive: next });
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not update coach link.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!shareLink) return;
+    setShareError(null);
+    try {
+      await navigator.clipboard.writeText(buildCoachShareUrl(shareLink.token));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setShareError('Clipboard blocked — copy the link manually.');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs">
       <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-sm font-extrabold text-white">Cloud Backup & Sync</h2>
+          <h2 className="text-sm font-extrabold text-white">Cloud Backup &amp; Sync</h2>
           <button
             type="button"
             onClick={onClose}
@@ -92,6 +167,65 @@ export function SyncModal({
             >
               {isSyncing ? 'Syncing with Supabase…' : '☁ Sync Now'}
             </button>
+
+            {/* Share with Coach (Read-Only Link) */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-200">Read-Only Coach Link</span>
+                {shareLink && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      shareLink.isActive
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {shareLink.isActive ? 'Active' : 'Paused'}
+                  </span>
+                )}
+              </div>
+
+              {shareError && <p className="text-[11px] text-rose-400">{shareError}</p>}
+
+              {shareLink ? (
+                <>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="flex-1 rounded-lg bg-emerald-400 py-1.5 font-extrabold text-slate-950 hover:bg-emerald-300"
+                    >
+                      {copied ? '✓ Copied!' : 'Copy Coach Link'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={shareBusy}
+                      onClick={() => void handleToggleLink()}
+                      className="rounded-lg border border-slate-700 px-2.5 py-1.5 font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {shareLink.isActive ? 'Pause' : 'Resume'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={shareBusy}
+                    onClick={() => void handleGenerateLink()}
+                    className="w-full text-[11px] font-semibold text-slate-400 hover:text-slate-200 disabled:opacity-50"
+                  >
+                    Rotate link (invalidates old URL)
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={shareBusy}
+                  onClick={() => void handleGenerateLink()}
+                  className="w-full rounded-lg bg-sky-400 py-1.5 font-extrabold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                >
+                  {shareBusy ? 'Creating…' : 'Generate Coach Link'}
+                </button>
+              )}
+            </div>
 
             <button
               type="button"
