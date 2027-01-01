@@ -150,6 +150,8 @@ export async function fetchSharedCoachData(token: string): Promise<SharedCoachPa
       practice_mode: PracticeEntryMode;
       practice_plan: string;
       practice_log: string;
+      has_group_lesson?: boolean;      // <-- add
+      has_private_lesson?: boolean;    // <-- add
       created_at: string;
       updated_at: string;
     }>;
@@ -201,6 +203,8 @@ export async function fetchSharedCoachData(token: string): Promise<SharedCoachPa
       practiceMode: j.practice_mode ?? 'plan',
       practicePlan: j.practice_plan ?? '',
       practiceLog: j.practice_log ?? '',
+      hasGroupLesson: Boolean(j.has_group_lesson),      // <-- add
+      hasPrivateLesson: Boolean(j.has_private_lesson),  // <-- add
       syncStatus: 'synced',
       createdAt: j.created_at,
       updatedAt: j.updated_at,

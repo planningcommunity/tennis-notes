@@ -584,7 +584,7 @@ export function TrainingPanel({
                     }
                   }}
                   placeholder="New routine movement tag…"
-                  className="flex-1 min-w-0 rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                  className="flex-1 min-w-0 rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs lg:text-base text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
                 />
                 <button
                   type="button"
@@ -611,7 +611,7 @@ export function TrainingPanel({
             value={physioNotes}
             onChange={(e) => handlePhysioTextChange(e.target.value)}
             placeholder="Brief set done (e.g. 3×2m rope + 3×12 slow flat-foot squats)…"
-            className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+            className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
           />
         </div>
 
@@ -717,22 +717,22 @@ export function TrainingPanel({
                     )}
                   </div>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={practicePlan}
                     onChange={(e) => setPracticePlan(e.target.value)}
                     placeholder="e.g. 20m crosscourt BH spacing + 15m slow-mo serve checkpoints…"
-                    className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                    className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base leading-relaxed text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
                   />
                 </div>
               ) : (
                 <div className="space-y-2">
                   {practicePlan.trim() ? (
-                    <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+                    <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs lg:text-base">
                       <div className="min-w-0">
                         <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
                           Planned Focus
                         </span>
-                        <p className="text-slate-300 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
                           {practicePlan}
                         </p>
                       </div>
@@ -762,11 +762,11 @@ export function TrainingPanel({
                       Practice Log — What actually happened?
                     </span>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={practiceLog}
                       onChange={(e) => setPracticeLog(e.target.value)}
                       placeholder="e.g. Nailed BH tick-mark drop early; rushed recovery on wide forehands…"
-                      className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+                      className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base leading-relaxed text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
                     />
                   </div>
                 </div>
@@ -896,7 +896,7 @@ export function TrainingPanel({
                 <article
                   key={entry.id}
                   onClick={() => selectDateAndSyncMonths(entry.journalDate)}
-                  className={`cursor-pointer rounded-2xl border p-3.5 text-xs space-y-2 transition ${
+                  className={`cursor-pointer rounded-2xl border p-3.5 text-xs lg:text-base space-y-2 transition ${
                     isSelected
                       ? 'border-emerald-500/50 bg-emerald-950/30'
                       : 'border-slate-800 bg-slate-900 hover:bg-slate-800/60'
@@ -982,7 +982,7 @@ export function TrainingPanel({
                   </div>
 
                   {entry.physioNotes && (
-                    <p className="text-slate-200 leading-snug">
+                    <p className="text-slate-200 leading-relaxed">
                       <span className="font-bold text-slate-400">Physio: </span>
                       {entry.physioNotes}
                     </p>
@@ -991,13 +991,13 @@ export function TrainingPanel({
                   {entry.hasPractice && (entry.practicePlan || entry.practiceLog) && (
                     <div className="space-y-1 border-t border-slate-800/60 pt-1.5">
                       {entry.practicePlan && (
-                        <p className="text-slate-300 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
                           <span className="font-bold text-sky-300">Plan: </span>
                           {entry.practicePlan}
                         </p>
                       )}
                       {entry.practiceLog && (
-                        <p className="text-slate-200 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">
                           <span className="font-bold text-emerald-300">Actual: </span>
                           {entry.practiceLog}
                         </p>

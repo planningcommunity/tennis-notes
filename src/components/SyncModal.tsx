@@ -8,6 +8,21 @@ import {
 } from '../lib/coachShare';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+const SYNTHETIC_DOMAIN = '@tennisnotes.local';
+
+function toAuthEmail(input: string): string {
+  const cleaned = input.trim().toLowerCase();
+  if (cleaned.includes('@')) return cleaned; // Keeps existing real emails working
+  const safeUser = cleaned.replace(/[^a-z0-9._-]/g, '');
+  return `${safeUser}${SYNTHETIC_DOMAIN}`;
+}
+
+function toDisplayAccount(email: string): string {
+  return email.endsWith(SYNTHETIC_DOMAIN)
+    ? email.slice(0, -SYNTHETIC_DOMAIN.length)
+    : email;
+}
+
 interface SyncModalProps {
   userEmail: string | null;
   defaultPlayerName?: string;
@@ -26,7 +41,7 @@ export function SyncModal({
   onRunSync,
 }: SyncModalProps) {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -64,11 +79,16 @@ export function SyncModal({
     setAuthBusy(true);
 
     try {
+      const authEmail = toAuthEmail(username);
+      if (!authEmail || authEmail === SYNTHETIC_DOMAIN) {
+        throw new Error('Enter a valid username (letters, numbers, ., _, -).');
+      }
+
       if (mode === 'signup') {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { error } = await supabase.auth.signUp({ email: authEmail, password });
         if (error) throw error;
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password });
         if (error) throw error;
       }
       await onRunSync();
@@ -150,7 +170,9 @@ export function SyncModal({
           <div className="space-y-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
               <div className="text-slate-400">Signed in as</div>
-              <div className="font-bold text-emerald-300 truncate mt-0.5">{userEmail}</div>
+              <div className="font-bold text-emerald-300 truncate mt-0.5">
+                {toDisplayAccount(userEmail)}
+              </div>
             </div>
 
             {syncMessage && (
@@ -238,7 +260,7 @@ export function SyncModal({
         ) : (
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             <p className="text-xs text-slate-400">
-              Matches always save offline first. Sign in once to back up data to Supabase and sync
+              Matches always save offline first. Sign in with a username to back up data and sync
               across devices.
             </p>
 
@@ -270,11 +292,13 @@ export function SyncModal({
             </div>
 
             <input
-              type="email"
+              type="text"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Username (e.g. Bogdan)"
               className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
             />
             <input

@@ -827,20 +827,25 @@ export default function App() {
               type="button"
               disabled={isSyncing}
               onClick={handleSyncButtonClick}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 transition ${
+                !userEmail
+                  ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 font-extrabold'
+                  : 'border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800'
+              }`}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isSyncing
-                    ? 'bg-sky-400 animate-pulse'
-                    : isAllSynced && userEmail
+              {userEmail && (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isSyncing
+                      ? 'bg-sky-400 animate-pulse'
+                      : isAllSynced
                       ? 'bg-emerald-400'
                       : 'bg-amber-400'
-                }`}
-              />
-              {isSyncing ? 'Syncing…' : isAllSynced && userEmail ? 'Synced' : 'Sync'}
+                  }`}
+                />
+              )}
+              {!userEmail ? 'Sign In' : isSyncing ? 'Syncing…' : isAllSynced ? 'Synced' : 'Sync'}
             </button>
-
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
