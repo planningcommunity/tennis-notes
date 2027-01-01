@@ -1,23 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getThemeMeta,
   LESSON_THEMES,
   type LessonCue,
   type LessonNoteRecord,
-  type LessonSessionType,
   type LessonTheme,
 } from '../types/lesson';
 
 interface LessonsPanelProps {
   defaultPlayerName: string;
   lessons: LessonNoteRecord[];
-  pinnedCount: number;
   onSaveLesson: (
     draft: Omit<LessonNoteRecord, 'id' | 'syncStatus' | 'createdAt' | 'updatedAt'>,
     existingId?: string
   ) => Promise<void>;
-  onTogglePinCue: (lessonId: string, cueId: string) => Promise<void>;
   onDeleteLesson: (lessonId: string) => Promise<void>;
+  onAddCueToTodayPlan: (themeLabel: string, cueText: string) => Promise<'added' | 'exists'>;
 }
 
 type ViewMode = 'date' | 'theme';
@@ -44,16 +42,52 @@ function formatSessionDate(ymd: string): string {
 export function LessonsPanel({
   defaultPlayerName,
   lessons,
-  pinnedCount,
   onSaveLesson,
-  onTogglePinCue,
   onDeleteLesson,
+  onAddCueToTodayPlan,
 }: LessonsPanelProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('date');
   const [selectedTheme, setSelectedTheme] = useState<LessonTheme>('movement');
-  const [typeFilter, setTypeFilter] = useState<'all' | LessonSessionType>('all');
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Per-cue ⋮ action menu + feedback toast
+  const [openMenuCueKey, setOpenMenuCueKey] = useState<string | null>(null);
+  const [planToast, setPlanToast] = useState<{
+    type: 'added' | 'exists';
+    message: string;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Close open ⋮ menu on any outside click
+  useEffect(() => {
+    if (!openMenuCueKey) return;
+    const handleOutsideClick = () => setOpenMenuCueKey(null);
+    window.addEventListener('click', handleOutsideClick);
+    return () => window.removeEventListener('click', handleOutsideClick);
+  }, [openMenuCueKey]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showPlanToast = (type: 'added' | 'exists', message: string) => {
+    setPlanToast({ type, message });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setPlanToast(null), 2600);
+  };
+
+  const handleInsertCue = async (themeLabel: string, cueText: string) => {
+    setOpenMenuCueKey(null);
+    const result = await onAddCueToTodayPlan(themeLabel, cueText);
+    if (result === 'added') {
+      showPlanToast('added', `✓ Added [${themeLabel}] cue to Today's Plan`);
+    } else {
+      showPlanToast('exists', `Already in Today's Plan`);
+    }
+  };
 
   // Add / Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -61,7 +95,6 @@ export function LessonsPanel({
   const [playerName, setPlayerName] = useState(defaultPlayerName);
   const [coachName, setCoachName] = useState('Bogdan Matei');
   const [sessionDate, setSessionDate] = useState(getTodayIsoDate);
-  const [sessionType, setSessionType] = useState<LessonSessionType>('lesson');
   const [headline, setHeadline] = useState('');
   const [cues, setCues] = useState<LessonCue[]>([]);
   const [draftCueTheme, setDraftCueTheme] = useState<LessonTheme>('movement');
@@ -69,28 +102,25 @@ export function LessonsPanel({
   const [rawNotes, setRawNotes] = useState('');
 
   const sortedNewestFirst = useMemo(() => {
-    return [...lessons]
-      .filter((l) => (typeFilter === 'all' ? true : l.sessionType === typeFilter))
-      .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
-  }, [lessons, typeFilter]);
+    return [...lessons].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+  }, [lessons]);
 
+  // By Theme Over Time: newest-first (most recent focus on top)
   const themeTimeline = useMemo(() => {
     const entries: {
       lessonId: string;
       sessionDate: string;
-      sessionType: LessonSessionType;
       headline: string;
       cue: LessonCue;
     }[] = [];
 
-    const oldestFirst = [...lessons].sort((a, b) => a.sessionDate.localeCompare(b.sessionDate));
-    for (const lesson of oldestFirst) {
+    const newestFirst = [...lessons].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+    for (const lesson of newestFirst) {
       for (const cue of lesson.cues) {
         if (cue.theme === selectedTheme) {
           entries.push({
             lessonId: lesson.id,
             sessionDate: lesson.sessionDate,
-            sessionType: lesson.sessionType,
             headline: lesson.headline,
             cue,
           });
@@ -122,7 +152,6 @@ export function LessonsPanel({
     setPlayerName(defaultPlayerName);
     setCoachName('Bogdan Matei');
     setSessionDate(getTodayIsoDate());
-    setSessionType('lesson');
     setHeadline('');
     setCues([]);
     setDraftCueTheme('movement');
@@ -136,7 +165,6 @@ export function LessonsPanel({
     setPlayerName(item.playerName);
     setCoachName(item.coachName);
     setSessionDate(item.sessionDate);
-    setSessionType(item.sessionType);
     setHeadline(item.headline);
     setCues(item.cues);
     setDraftCueTheme('movement');
@@ -171,7 +199,7 @@ export function LessonsPanel({
         playerName: playerName.trim() || defaultPlayerName,
         coachName: coachName.trim() || 'Bogdan Matei',
         sessionDate,
-        sessionType,
+        sessionType: 'lesson',
         headline: headline.trim() || 'Lesson Takeaways',
         cues: finalCues,
         rawNotes: rawNotes.trim(),
@@ -181,9 +209,42 @@ export function LessonsPanel({
     setIsModalOpen(false);
   };
 
+  const renderCueMenu = (menuKey: string, themeLabel: string, cueText: string) => {
+    const isOpen = openMenuCueKey === menuKey;
+    return (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={() => setOpenMenuCueKey((prev) => (prev === menuKey ? null : menuKey))}
+          aria-label="Cue options"
+          className={`flex h-7 w-7 items-center justify-center rounded-lg text-sm font-extrabold transition ${
+            isOpen
+              ? 'bg-slate-800 text-emerald-300'
+              : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+          }`}
+        >
+          ⋮
+        </button>
+
+        {isOpen && (
+          <div className="absolute right-0 top-8 z-30 w-48 rounded-xl border border-slate-700 bg-slate-900 p-1 shadow-xl">
+            <button
+              type="button"
+              onClick={() => void handleInsertCue(themeLabel, cueText)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-emerald-300 hover:bg-slate-800"
+            >
+              <span>📋</span>
+              <span>Add to Today&apos;s Plan</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
-      {/* 1. Top Action Bar: View Switcher (By Date vs By Theme) + Add Note */}
+      {/* 1. Top Action Bar: View Switcher (By Date vs By Theme Over Time) + Add Lesson */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs font-bold">
           <button
@@ -219,41 +280,29 @@ export function LessonsPanel({
         </button>
       </div>
 
-      {/* Hint about pinning cues to Live Match */}
-      <div className="flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-400">
-        <span>
-          Tap <strong>📌 Pin</strong> on any cue to show it on the <strong>Live Match</strong>{' '}
-          screen.
-        </span>
-        <span className="font-bold text-emerald-300 shrink-0 ml-2">{pinnedCount} pinned</span>
-      </div>
+      {/* Inline Toast Feedback */}
+      {planToast && (
+        <div
+          className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold ${
+            planToast.type === 'added'
+              ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
+              : 'border-sky-500/40 bg-sky-950/50 text-sky-300'
+          }`}
+        >
+          <span>{planToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setPlanToast(null)}
+            className="ml-2 opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* 2A. BY DATE VIEW */}
       {viewMode === 'date' ? (
         <div className="space-y-3">
-          <div className="flex gap-1.5 text-xs">
-            {(
-              [
-                ['all', 'All Sessions'],
-                ['lesson', 'Lesson Notes'],
-                ['practice_plan', 'Practice Plans'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTypeFilter(id)}
-                className={`rounded-lg px-2.5 py-1 font-bold transition ${
-                  typeFilter === id
-                    ? 'bg-sky-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
           {sortedNewestFirst.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center space-y-2">
               <p className="text-sm font-bold text-slate-200">No lesson notes yet</p>
@@ -277,9 +326,6 @@ export function LessonsPanel({
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="font-bold text-emerald-300">
                           {formatSessionDate(item.sessionDate)}
-                        </span>
-                        <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-bold text-slate-300">
-                          {item.sessionType === 'practice_plan' ? 'Practice Plan' : 'Lesson'}
                         </span>
                         <span className="text-slate-400">• Coach {item.coachName}</span>
                       </div>
@@ -314,18 +360,7 @@ export function LessonsPanel({
                               <p className="text-slate-200 leading-relaxed">{cue.text}</p>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => void onTogglePinCue(item.id, cue.id)}
-                              title="Pin/unpin for Live Match changeover strip"
-                              className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
-                                cue.pinnedForMatch
-                                  ? 'bg-emerald-400 text-slate-950'
-                                  : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {cue.pinnedForMatch ? '📌 Pinned' : '📌 Pin'}
-                            </button>
+                            {renderCueMenu(`date-${cue.id}`, meta.shortLabel, cue.text)}
                           </div>
                         );
                       })}
@@ -399,7 +434,7 @@ export function LessonsPanel({
           )}
         </div>
       ) : (
-        /* 2B. BY THEME PROGRESSION VIEW */
+        /* 2B. BY THEME PROGRESSION VIEW (Newest-First) */
         <div className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
             {LESSON_THEMES.map((theme) => (
@@ -425,7 +460,7 @@ export function LessonsPanel({
                   {getThemeMeta(selectedTheme).label} — Progression Over Time
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Chronological evolution from earliest foundation to latest cue
+                  Most recent focus first, scrolling back to earlier cues
                 </p>
               </div>
               <span className="text-xs font-bold text-emerald-300">
@@ -440,7 +475,8 @@ export function LessonsPanel({
             ) : (
               <div className="space-y-2.5">
                 {themeTimeline.map((entry, idx) => {
-                  const isLatest = idx === themeTimeline.length - 1;
+                  const isLatest = idx === 0;
+                  const meta = getThemeMeta(entry.cue.theme);
                   return (
                     <div
                       key={entry.cue.id}
@@ -462,17 +498,7 @@ export function LessonsPanel({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => void onTogglePinCue(entry.lessonId, entry.cue.id)}
-                          className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${
-                            entry.cue.pinnedForMatch
-                              ? 'bg-emerald-400 text-slate-950'
-                              : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {entry.cue.pinnedForMatch ? '📌 Pinned' : '📌 Pin'}
-                        </button>
+                        {renderCueMenu(`theme-${entry.cue.id}`, meta.shortLabel, entry.cue.text)}
                       </div>
 
                       <p className="text-slate-100 font-medium leading-relaxed">{entry.cue.text}</p>
@@ -495,7 +521,7 @@ export function LessonsPanel({
           >
             <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
               <h2 className="text-sm font-extrabold text-white">
-                {editingId ? 'Edit Session Notes' : 'New Lesson / Practice Plan'}
+                {editingId ? 'Edit Lesson Notes' : 'New Lesson Note'}
               </h2>
               <button
                 type="button"
@@ -506,43 +532,15 @@ export function LessonsPanel({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold uppercase text-slate-400">Date</label>
-                <input
-                  type="date"
-                  required
-                  value={sessionDate}
-                  onChange={(e) => setSessionDate(e.target.value)}
-                  className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold uppercase text-slate-400">Type</label>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-950 p-1 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setSessionType('lesson')}
-                    className={`rounded-lg py-1.5 ${
-                      sessionType === 'lesson' ? 'bg-emerald-400 text-slate-950' : 'text-slate-400'
-                    }`}
-                  >
-                    Lesson
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSessionType('practice_plan')}
-                    className={`rounded-lg py-1.5 ${
-                      sessionType === 'practice_plan'
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    Plan
-                  </button>
-                </div>
-              </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold uppercase text-slate-400">Date</label>
+              <input
+                type="date"
+                required
+                value={sessionDate}
+                onChange={(e) => setSessionDate(e.target.value)}
+                className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800"
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-2">

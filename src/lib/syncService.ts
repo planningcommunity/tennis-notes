@@ -65,6 +65,8 @@ interface DailyJournalRow {
   practice_log: string;
   created_at: string;
   updated_at: string;
+  has_group_lesson?: boolean;
+  has_private_lesson?: boolean;
 }
 
 const PENDING_MATCH_DELETES_KEY = 'tennis_notes_pending_cloud_deletes';
@@ -333,6 +335,8 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
       practice_log: j.practiceLog,
       created_at: j.createdAt,
       updated_at: j.updatedAt,
+      has_group_lesson: Boolean(j.hasGroupLesson),
+      has_private_lesson: Boolean(j.hasPrivateLesson),
     }));
 
     const { error: journalUpsertErr } = await supabase
@@ -457,7 +461,7 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
   const { data: remoteJournals, error: pullJournalsErr } = await supabase
     .from('daily_journals')
     .select(
-      'id, player_name, journal_date, physio_location, physio_notes, has_practice, practice_mode, practice_plan, practice_log, created_at, updated_at'
+      'id, player_name, journal_date, physio_location, physio_notes, has_practice, practice_mode, practice_plan, practice_log, created_at, updated_at, has_group_lesson, has_private_lesson'
     )
     .order('journal_date', { ascending: false })
     .limit(200);
@@ -490,6 +494,8 @@ export async function syncWithSupabase(): Promise<SyncSummary> {
           syncStatus: 'synced',
           createdAt: rj.created_at,
           updatedAt: rj.updated_at,
+          hasGroupLesson: Boolean(rj.has_group_lesson),
+          hasPrivateLesson: Boolean(rj.has_private_lesson),
         };
         await db.journals.put(record);
         if (!existing) pulledJournalsCount += 1;

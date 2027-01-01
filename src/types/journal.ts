@@ -12,6 +12,8 @@ export interface DailyJournalRecord {
   practiceMode: PracticeEntryMode;
   practicePlan: string;
   practiceLog: string;
+  hasGroupLesson?: boolean;
+  hasPrivateLesson?: boolean;
   syncStatus: 'local_only' | 'pending' | 'synced';
   createdAt: string;
   updatedAt: string;
