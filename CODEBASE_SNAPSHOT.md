@@ -1,5 +1,5 @@
 # Tennis Notes — Codebase Snapshot
-Generated: 2027-01-01T01:31:03.022Z
+Generated: 2027-01-01T05:57:08.251Z
 
 ## package.json
 ```json
@@ -41,36 +41,37 @@ Generated: 2027-01-01T01:31:03.022Z
 
 ## vite.config.ts
 ```ts
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { VitePWA } from 'vite-plugin-pwa';
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: "autoUpdate",
       manifest: {
-        name: 'Tennis Notes',
-        short_name: 'Tennis Notes',
-        description: 'Offline-first tennis match & lesson notes',
-        theme_color: '#020617',
-        background_color: '#020617',
-        display: 'standalone',
-        start_url: '/',
+        name: "Tennis Notes",
+        short_name: "Tennis Notes",
+        description: "Offline-first tennis match & lesson notes",
+        theme_color: "#020617",
+        background_color: "#020617",
+        display: "standalone",
+        start_url: "/",
         icons: [
           {
-            src: '/vite.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
+            src: "/vite.svg",
+            sizes: "any",
+            type: "image/svg+xml",
           },
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        navigateFallback: '/index.html',
+        globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
+        globIgnores: ["logo.png", "favicon.png"],
+        navigateFallback: "/index.html",
       },
     }),
   ],
@@ -164,33 +165,15 @@ export default defineConfig({
 
 ## index.html
 ```html
-<!doctype html>
 <html lang="en" data-theme="wimbledon">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
-    />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#006633" />
     <title>Tennis Notes</title>
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem('tennis_notes_theme');
-          var theme =
-            saved === 'usopen' || saved === 'dark'
-              ? 'usopen'
-              : 'wimbledon';
-          document.documentElement.dataset.theme = theme;
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) {
-            meta.setAttribute('content', theme === 'wimbledon' ? '#006633' : '#06132b');
-          }
-        } catch (_) {}
-      })();
-    </script>
+    <!-- Keep existing theme-flash script here -->
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500/30">
     <div id="root"></div>
@@ -776,11 +759,173 @@ export default function App() {
   const isAllSynced = !hasUnsyncedData;
   const isWimbledon = theme === 'wimbledon';
 
+  const scoreboardCard = (
+    <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
+      <div
+        className={`flex items-center justify-between px-4 py-2.5 text-xs ${
+          isWimbledon
+            ? 'bg-[#006633] border-b-[3px] border-[#54217d] text-white slam-keep-white'
+            : 'bg-[#003da5] border-b-[3px] border-[#e5ff00] text-white slam-keep-white'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-bold tracking-wide uppercase text-[11px]">
+            {isWimbledon ? 'Centre Court Scoreboard' : 'Arthur Ashe Scoreboard'}
+          </span>
+          {score.isDecidingPoint && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                isWimbledon ? 'bg-[#eab308] text-[#1c1917]' : 'bg-[#e5ff00] text-[#06132b]'
+              }`}
+            >
+              No-Ad Deciding Point!
+            </span>
+          )}
+          {score.isSetTiebreak && (
+            <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-bold text-white slam-keep-white">
+              Set Tiebreak (to 5)
+            </span>
+          )}
+          {score.isMatchTiebreak && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                isWimbledon
+                  ? 'bg-[#54217d] text-white slam-keep-white'
+                  : 'bg-[#e11d48] text-white slam-keep-white'
+              }`}
+            >
+              Match Tiebreak (to 7)
+            </span>
+          )}
+        </div>
+        <span className="font-semibold opacity-90">{activePoints.length} pts</span>
+      </div>
+
+      <div className="p-4 pt-2.5 space-y-2">
+        <div className="grid grid-cols-12 text-xs font-semibold text-slate-500">
+          <span className="col-span-6">Player</span>
+          <span className="col-span-2 text-center">S1</span>
+          <span className="col-span-2 text-center">S2</span>
+          <span className="col-span-2 text-right">{showThirdCol ? 'MTB' : 'PTS'}</span>
+        </div>
+
+        {(
+          [
+            { side: 'annie' as PlayerSide, name: match.playerName, pts: score.anniePoints },
+            { side: 'opponent' as PlayerSide, name: match.opponentName, pts: score.oppPoints },
+          ]
+        ).map((row) => {
+          const isServing = score.server === row.side && !score.matchWinner;
+          return (
+            <div
+              key={row.side}
+              className="grid grid-cols-12 items-center py-2 text-base font-bold border-t border-slate-800/60"
+            >
+              <div className="col-span-6 flex items-center gap-2 min-w-0 pr-2">
+                <span
+                  className={`ml-0.5 h-2.5 w-2.5 rounded-full shrink-0 ${
+                    !isServing
+                      ? 'bg-transparent'
+                      : isWimbledon
+                        ? 'bg-[#c9e400] ring-2 ring-[#006633]'
+                        : 'bg-[#e5ff00] shadow-[0_0_9px_#e5ff00]'
+                  }`}
+                />
+                <span className="truncate">{row.name}</span>
+                {score.matchWinner === row.side && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                    WIN
+                  </span>
+                )}
+              </div>
+              <span className="col-span-2 text-center text-slate-300">
+                {score.sets[0]?.[row.side === 'annie' ? 0 : 1] ?? 0}
+              </span>
+              <span className="col-span-2 text-center text-slate-300">
+                {score.sets[1]?.[row.side === 'annie' ? 0 : 1] ?? 0}
+              </span>
+              <span
+                className={`col-span-2 text-right font-mono text-xl ${
+                  isWimbledon ? 'text-[#54217d]' : 'text-[#e5ff00]'
+                }`}
+              >
+                {score.matchWinner && score.sets[2]
+                  ? score.sets[2][row.side === 'annie' ? 0 : 1]
+                  : formatPointsDisplay(row.pts, score.isSetTiebreak, score.isMatchTiebreak)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  const recentPointsList = (
+    <section className="space-y-2 lg:rounded-2xl lg:border lg:border-slate-800 lg:bg-slate-900 lg:p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Recent Points
+        </h2>
+        <span className="hidden lg:inline text-[11px] font-semibold text-slate-500">
+          Last {Math.min(activePoints.length, 25)}
+        </span>
+      </div>
+      {activePoints.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          No points logged yet. Tap {match.playerName} Win or {match.playerName} Loss above.
+        </p>
+      ) : (
+        <div className="space-y-1.5 lg:max-h-[calc(100vh-12rem)] lg:overflow-y-auto lg:pr-1">
+          {[...activePoints]
+            .reverse()
+            .slice(0, 25)
+            .map((pt, idx) => {
+              const ptNumber = activePoints.length - idx;
+              const actorLabel =
+                pt.details.actor === 'annie'
+                  ? match.playerName
+                  : pt.details.actor === 'opponent'
+                    ? match.opponentName
+                    : '';
+              const tags = [
+                `${pt.details.serve} Serve`,
+                pt.details.outcome
+                  ? `${actorLabel ? actorLabel + ' ' : ''}${OUTCOME_LABELS[pt.details.outcome]}`
+                  : null,
+                pt.details.wing ? (pt.details.wing === 'forehand' ? 'FH' : 'BH') : null,
+                pt.details.shotType ? pt.details.shotType.replace('_', ' ') : null,
+                pt.details.errorDirection ? `(${pt.details.errorDirection})` : null,
+              ]
+                .filter(Boolean)
+                .join(' • ');
+
+              return (
+                <div
+                  key={pt.id}
+                  className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
+                    pt.winner === 'annie'
+                      ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-900/60'
+                      : 'bg-rose-950/60 text-rose-200 border border-rose-900/60'
+                  }`}
+                >
+                  <span className="font-bold shrink-0">
+                    #{ptNumber}{' '}
+                    {pt.winner === 'annie' ? `${match.playerName} Win` : `${match.playerName} Loss`}
+                  </span>
+                  <span className="text-[11px] opacity-90 truncate ml-2">{tags}</span>
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </section>
+  );
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
+    <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Grand Slam Top Ribbon */}
       <div
-        className="h-1.5 w-full"
+        className="sticky top-0 z-30 h-1.5 w-full"
         style={{
           background: isWimbledon
             ? 'linear-gradient(90deg, #006633 0%, #006633 65%, #54217d 65%, #54217d 100%)'
@@ -788,465 +933,491 @@ export default function App() {
         }}
       />
 
-      <div className="p-4 max-w-lg mx-auto space-y-3.5">
-        {/* Clean Global Header */}
-        <header className="flex items-center justify-between gap-2">
-          <div>
-            <h1
-              className={`text-xl font-extrabold tracking-tight ${isWimbledon ? 'text-[#00562b]' : 'text-white'
+      <div className="lg:flex lg:min-h-[calc(100vh-0.375rem)]">
+        {/* Desktop Left Sidebar */}
+        <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between lg:sticky lg:top-1.5 lg:h-[calc(100vh-0.375rem)] border-r border-slate-800 bg-slate-900 p-4">
+          <div className="space-y-6">
+            <div>
+              <h1
+                className={`text-xl font-extrabold tracking-tight ${
+                  isWimbledon ? 'text-[#00562b]' : 'text-white'
                 }`}
-            >
-              Tennis Notes
-            </h1>
-            <p className="text-xs text-slate-400">
-              {isWimbledon
-                ? 'Wimbledon Lawn • Match & Training Log'
-                : 'US Open Night • Match & Training Log'}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={
-                isWimbledon
-                  ? 'Switch to US Open Night Mode'
-                  : 'Switch to Wimbledon Light Mode'
-              }
-              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-            >
-              {isWimbledon ? '🌙' : '☀'}
-            </button>
-
-            <button
-              type="button"
-              disabled={isSyncing}
-              onClick={handleSyncButtonClick}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${isSyncing
-                    ? 'bg-sky-400 animate-pulse'
-                    : isAllSynced && userEmail
-                      ? 'bg-emerald-400'
-                      : 'bg-amber-400'
-                  }`}
-              />
-              {isSyncing ? 'Syncing…' : isAllSynced && userEmail ? 'Synced' : 'Sync'}
-            </button>
-
-            {userEmail && (
-              <button
-                type="button"
-                onClick={() => setIsSyncModalOpen(true)}
-                title="Cloud account settings"
-                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
               >
-                ⚙
-              </button>
-            )}
-          </div>
-        </header>
+                Tennis Notes
+              </h1>
+              <p className="text-xs text-slate-400">
+                {isWimbledon ? 'Wimbledon Lawn' : 'US Open Night'} • Match &amp; Training Log
+              </p>
+            </div>
 
-        {/* Brief Sync Toast Banner */}
-        {syncMessage && !isSyncModalOpen && (
-          <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-300">
-            <span>{syncMessage}</span>
-            <button
-              type="button"
-              onClick={() => setSyncMessage(null)}
-              className="ml-2 text-slate-500 hover:text-slate-300"
-            >
-              ✕
-            </button>
-          </div>
-        )}
+            <nav className="space-y-5">
+              {/* Practice & Coach first since it's used most on laptop */}
+              <div className="space-y-1.5">
+                <div className="px-2.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  📓 Practice &amp; Coach
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selectTab('training')}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    activeTab === 'training'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>Training Journal</span>
+                  {allJournals.length > 0 && (
+                    <span className="text-[11px] opacity-80">{allJournals.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('lessons')}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    activeTab === 'lessons'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>Lesson Notes</span>
+                  {allLessons.length > 0 && (
+                    <span className="text-[11px] opacity-80">{allLessons.length}</span>
+                  )}
+                </button>
+              </div>
 
-        {/* 2-Mode Workspace Navigation */}
-        <nav className="space-y-2">
-          {/* Primary Workspace Pill: Matches vs Practice & Coach */}
-          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
-            <button
-              type="button"
-              onClick={() => selectTab(lastMatchTab)}
-              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${workspaceMode === 'matches'
-                  ? 'bg-emerald-400 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              🎾 Matches
-            </button>
-            <button
-              type="button"
-              onClick={() => selectTab(lastPracticeTab)}
-              className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${workspaceMode === 'practice'
-                  ? 'bg-emerald-400 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              📓 Practice &amp; Coach
-            </button>
-          </div>
-
-          {/* Contextual Sub-Tabs */}
-          {workspaceMode === 'matches' ? (
-            <div className="flex items-center gap-1.5">
-              <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              {/* Matches */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-2.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                    🎾 Matches
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openNewMatchModal}
+                    className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300 hover:bg-slate-700"
+                  >
+                    + Match
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => selectTab('live')}
-                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'live'
-                      ? 'bg-slate-100 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    activeTab === 'live'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
                 >
-                  Live
+                  <span>Live Match</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => selectTab('stats')}
-                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'stats'
-                      ? 'bg-slate-100 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    activeTab === 'stats'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
                 >
-                  Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
+                  <span>Match Stats</span>
+                  {activePoints.length > 0 && (
+                    <span className="text-[11px] opacity-80">{activePoints.length}</span>
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => selectTab('dashboard')}
-                  className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'dashboard'
-                      ? 'bg-slate-100 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    activeTab === 'dashboard'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
                 >
-                  {userEmail ? `History (${allMatches.length})` : '🔒 History'}
+                  <span>{userEmail ? 'History & Trends' : '🔒 History'}</span>
+                  {userEmail && allMatches.length > 0 && (
+                    <span className="text-[11px] opacity-80">{allMatches.length}</span>
+                  )}
+                </button>
+              </div>
+            </nav>
+          </div>
+
+          {/* Sidebar Footer Utilities */}
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={handleSyncButtonClick}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 transition ${
+                !userEmail
+                  ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 font-extrabold'
+                  : 'border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              {userEmail && (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isSyncing
+                      ? 'bg-sky-400 animate-pulse'
+                      : isAllSynced
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+              )}
+              {!userEmail ? 'Sign In' : isSyncing ? 'Syncing…' : isAllSynced ? 'Synced' : 'Sync'}
+            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={
+                  isWimbledon ? 'Switch to US Open Night Mode' : 'Switch to Wimbledon Light Mode'
+                }
+                className="flex-1 rounded-xl border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                {isWimbledon ? '🌙 US Open' : '☀ Wimbledon'}
+              </button>
+
+              {userEmail && (
+                <button
+                  type="button"
+                  onClick={() => setIsSyncModalOpen(true)}
+                  title="Cloud account & coach link settings"
+                  className="rounded-xl border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                >
+                  ⚙
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Content Canvas */}
+        <main className="flex-1 min-w-0 pb-12">
+          <div className="p-4 lg:p-8 max-w-lg lg:max-w-6xl mx-auto space-y-3.5 lg:space-y-5">
+            {/* Mobile-Only Global Header */}
+            <header className="flex items-center justify-between gap-2 lg:hidden">
+              <div>
+                <h1
+                  className={`text-xl font-extrabold tracking-tight ${
+                    isWimbledon ? 'text-[#00562b]' : 'text-white'
+                  }`}
+                >
+                  Tennis Notes
+                </h1>
+                <p className="text-xs text-slate-400">
+                  {isWimbledon
+                    ? 'Wimbledon Lawn • Match & Training Log'
+                    : 'US Open Night • Match & Training Log'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  title={
+                    isWimbledon
+                      ? 'Switch to US Open Night Mode'
+                      : 'Switch to Wimbledon Light Mode'
+                  }
+                  className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  {isWimbledon ? '🌙' : '☀'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={handleSyncButtonClick}
+                  className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isSyncing
+                        ? 'bg-sky-400 animate-pulse'
+                        : isAllSynced && userEmail
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
+                    }`}
+                  />
+                  {isSyncing ? 'Syncing…' : isAllSynced && userEmail ? 'Synced' : 'Sync'}
+                </button>
+
+                {userEmail && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSyncModalOpen(true)}
+                    title="Cloud account settings"
+                    className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                  >
+                    ⚙
+                  </button>
+                )}
+              </div>
+            </header>
+
+            {/* Brief Sync Toast Banner */}
+            {syncMessage && !isSyncModalOpen && (
+              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-300">
+                <span>{syncMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setSyncMessage(null)}
+                  className="ml-2 text-slate-500 hover:text-slate-300"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {/* Mobile-Only 2-Mode Workspace Navigation */}
+            <nav className="space-y-2 lg:hidden">
+              {/* Primary Workspace Pill: Matches vs Practice & Coach */}
+              <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
+                <button
+                  type="button"
+                  onClick={() => selectTab(lastMatchTab)}
+                  className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${
+                    workspaceMode === 'matches'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  🎾 Matches
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab(lastPracticeTab)}
+                  className={`rounded-xl py-2 text-xs font-extrabold tracking-wide transition ${
+                    workspaceMode === 'practice'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  📓 Practice &amp; Coach
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={openNewMatchModal}
-                className="shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-extrabold text-emerald-300 hover:bg-slate-800"
-              >
-                + Match
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
-              <button
-                type="button"
-                onClick={() => selectTab('training')}
-                className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'training'
-                    ? 'bg-slate-100 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                Training {allJournals.length > 0 ? `(${allJournals.length})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => selectTab('lessons')}
-                className={`rounded-lg py-1.5 text-xs font-bold transition ${activeTab === 'lessons'
-                    ? 'bg-slate-100 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                Lessons {allLessons.length > 0 ? `(${allLessons.length})` : ''}
-              </button>
-            </div>
-          )}
-        </nav>
-
-        {/* Active View Content */}
-        {activeTab === 'training' ? (
-          <TrainingPanel
-            defaultPlayerName={match.playerName}
-            journals={allJournals}
-            onSaveJournal={handleSaveJournal}
-            onDeleteJournal={handleDeleteJournal}
-          />
-        ) : activeTab === 'lessons' ? (
-          <LessonsPanel
-            defaultPlayerName={match.playerName}
-            lessons={allLessons}
-            onSaveLesson={handleSaveLesson}
-            onDeleteLesson={handleDeleteLesson}
-            onAddCueToTodayPlan={handleAddCueToTodayPlan}
-          />
-        ) : activeTab === 'dashboard' ? (
-          <DashboardPanel
-            userEmail={userEmail}
-            currentMatchId={match.id}
-            matches={allMatches}
-            allPoints={allPoints}
-            isSyncing={isSyncing}
-            onOpenAuthModal={() => setIsSyncModalOpen(true)}
-            onRunSync={runSync}
-            onSelectMatch={handleSelectMatchFromDashboard}
-            onDeleteMatch={handleDeleteMatchFromDashboard}
-          />
-        ) : (
-          <>
-            {/* Quick Controls: Editable Player Name, Opponent Name & First Server */}
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs">
-              {editingField ? (
-                <form onSubmit={handleSaveEditedName} className="flex items-center gap-2">
-                  <span className="text-slate-400 font-semibold shrink-0">
-                    {editingField === 'player' ? 'Player:' : 'Opponent:'}
-                  </span>
-                  <input
-                    type="text"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-white outline-none ring-1 ring-slate-700 flex-1 min-w-0"
-                    placeholder={editingField === 'player' ? 'Player name' : 'Opponent name'}
-                    autoFocus
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-emerald-500 px-2.5 py-1 font-bold text-slate-950"
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingField(null)}
-                    className="rounded-lg border border-slate-700 px-2 py-1 text-slate-300"
-                  >
-                    Cancel
-                  </button>
-                </form>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-3">
+              {/* Contextual Sub-Tabs */}
+              {workspaceMode === 'matches' ? (
+                <div className="flex items-center gap-1.5">
+                  <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingField('player');
-                        setNameInput(match.playerName);
-                      }}
-                      className="text-slate-300 hover:text-white"
+                      onClick={() => selectTab('live')}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        activeTab === 'live'
+                          ? 'bg-slate-100 text-slate-950 shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
                     >
-                      Player:{' '}
-                      <strong className="text-emerald-300 underline decoration-slate-600">
-                        {match.playerName}
-                      </strong>
+                      Live
                     </button>
-
-                    <span className="text-slate-400">vs</span>
-
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingField('opponent');
-                        setNameInput(match.opponentName);
-                      }}
-                      className="text-slate-300 hover:text-white"
+                      onClick={() => selectTab('stats')}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        activeTab === 'stats'
+                          ? 'bg-slate-100 text-slate-950 shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
                     >
-                      Opponent:{' '}
-                      <strong className="text-white underline decoration-slate-600">
-                        {match.opponentName}
-                      </strong>
+                      Stats {activePoints.length > 0 ? `(${activePoints.length})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectTab('dashboard')}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        activeTab === 'dashboard'
+                          ? 'bg-slate-100 text-slate-950 shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {userEmail ? `History (${allMatches.length})` : '🔒 History'}
                     </button>
                   </div>
 
-                  {activePoints.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={handleToggleStartingServer}
-                      className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
-                    >
-                      1st Server:{' '}
-                      <strong className="text-emerald-400">
-                        {match.startingServer === 'annie' ? match.playerName : match.opponentName}
-                      </strong>{' '}
-                      (switch)
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={openNewMatchModal}
+                    className="shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-extrabold text-emerald-300 hover:bg-slate-800"
+                  >
+                    + Match
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+                  <button
+                    type="button"
+                    onClick={() => selectTab('training')}
+                    className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                      activeTab === 'training'
+                        ? 'bg-slate-100 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Training {allJournals.length > 0 ? `(${allJournals.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectTab('lessons')}
+                    className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                      activeTab === 'lessons'
+                        ? 'bg-slate-100 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Lessons {allLessons.length > 0 ? `(${allLessons.length})` : ''}
+                  </button>
                 </div>
               )}
-            </div>
+            </nav>
 
-            {/* Scoreboard */}
-            <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-              <div
-                className={`flex items-center justify-between px-4 py-2.5 text-xs ${isWimbledon
-                    ? 'bg-[#006633] border-b-[3px] border-[#54217d] text-white slam-keep-white'
-                    : 'bg-[#003da5] border-b-[3px] border-[#e5ff00] text-white slam-keep-white'
-                  }`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-bold tracking-wide uppercase text-[11px]">
-                    {isWimbledon ? 'Centre Court Scoreboard' : 'Arthur Ashe Scoreboard'}
-                  </span>
-                  {score.isDecidingPoint && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isWimbledon
-                          ? 'bg-[#eab308] text-[#1c1917]'
-                          : 'bg-[#e5ff00] text-[#06132b]'
-                        }`}
-                    >
-                      No-Ad Deciding Point!
-                    </span>
-                  )}
-                  {score.isSetTiebreak && (
-                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-bold text-white slam-keep-white">
-                      Set Tiebreak (to 5)
-                    </span>
-                  )}
-                  {score.isMatchTiebreak && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isWimbledon
-                          ? 'bg-[#54217d] text-white slam-keep-white'
-                          : 'bg-[#e11d48] text-white slam-keep-white'
-                        }`}
-                    >
-                      Match Tiebreak (to 7)
-                    </span>
-                  )}
-                </div>
-                <span className="font-semibold opacity-90">{activePoints.length} pts</span>
-              </div>
-
-              <div className="p-4 pt-2.5 space-y-2">
-                <div className="grid grid-cols-12 text-xs font-semibold text-slate-500">
-                  <span className="col-span-6">Player</span>
-                  <span className="col-span-2 text-center">S1</span>
-                  <span className="col-span-2 text-center">S2</span>
-                  <span className="col-span-2 text-right">{showThirdCol ? 'MTB' : 'PTS'}</span>
-                </div>
-
-                {(
-                  [
-                    { side: 'annie' as PlayerSide, name: match.playerName, pts: score.anniePoints },
-                    { side: 'opponent' as PlayerSide, name: match.opponentName, pts: score.oppPoints },
-                  ]
-                ).map((row) => {
-                  const isServing = score.server === row.side && !score.matchWinner;
-                  return (
-                    <div
-                      key={row.side}
-                      className="grid grid-cols-12 items-center py-2 text-base font-bold border-t border-slate-800/60"
-                    >
-                      <div className="col-span-6 flex items-center gap-2 min-w-0 pr-2">
-                        <span
-                          className={`ml-0.5 h-2.5 w-2.5 rounded-full shrink-0 ${!isServing
-                              ? 'bg-transparent'
-                              : isWimbledon
-                                ? 'bg-[#c9e400] ring-2 ring-[#006633]'
-                                : 'bg-[#e5ff00] shadow-[0_0_9px_#e5ff00]'
-                            }`}
-                        />
-                        <span className="truncate">{row.name}</span>
-                        {score.matchWinner === row.side && (
-                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                            WIN
-                          </span>
-                        )}
-                      </div>
-                      <span className="col-span-2 text-center text-slate-300">
-                        {score.sets[0]?.[row.side === 'annie' ? 0 : 1] ?? 0}
-                      </span>
-                      <span className="col-span-2 text-center text-slate-300">
-                        {score.sets[1]?.[row.side === 'annie' ? 0 : 1] ?? 0}
-                      </span>
-                      <span
-                        className={`col-span-2 text-right font-mono text-xl ${isWimbledon ? 'text-[#54217d]' : 'text-[#e5ff00]'
-                          }`}
-                      >
-                        {score.matchWinner && score.sets[2]
-                          ? score.sets[2][row.side === 'annie' ? 0 : 1]
-                          : formatPointsDisplay(
-                            row.pts,
-                            score.isSetTiebreak,
-                            score.isMatchTiebreak
-                          )}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {activeTab === 'live' ? (
-              <>
-                <PointLogger
-                  playerName={match.playerName}
-                  opponentName={match.opponentName}
-                  server={score.server}
-                  disabled={Boolean(score.matchWinner)}
-                  canUndo={activePoints.length > 0}
-                  onLogPoint={handleLogPoint}
-                  onUndo={handleUndo}
-                />
-
-                <section className="space-y-2 pt-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Recent Points
-                  </h2>
-                  {activePoints.length === 0 ? (
-                    <p className="text-xs text-slate-500">
-                      No points logged yet. Tap {match.playerName} Win or {match.playerName} Loss
-                      above.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {[...activePoints]
-                        .reverse()
-                        .slice(0, 15)
-                        .map((pt, idx) => {
-                          const ptNumber = activePoints.length - idx;
-                          const actorLabel =
-                            pt.details.actor === 'annie'
-                              ? match.playerName
-                              : pt.details.actor === 'opponent'
-                                ? match.opponentName
-                                : '';
-                          const tags = [
-                            `${pt.details.serve} Serve`,
-                            pt.details.outcome
-                              ? `${actorLabel ? actorLabel + ' ' : ''}${OUTCOME_LABELS[pt.details.outcome]}`
-                              : null,
-                            pt.details.wing ? (pt.details.wing === 'forehand' ? 'FH' : 'BH') : null,
-                            pt.details.shotType ? pt.details.shotType.replace('_', ' ') : null,
-                            pt.details.errorDirection ? `(${pt.details.errorDirection})` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' • ');
-
-                          return (
-                            <div
-                              key={pt.id}
-                              className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${pt.winner === 'annie'
-                                  ? 'bg-emerald-950/60 text-emerald-200 border border-emerald-900/60'
-                                  : 'bg-rose-950/60 text-rose-200 border border-rose-900/60'
-                                }`}
-                            >
-                              <span className="font-bold">
-                                #{ptNumber}{' '}
-                                {pt.winner === 'annie'
-                                  ? `${match.playerName} Win`
-                                  : `${match.playerName} Loss`}
-                              </span>
-                              <span className="text-[11px] opacity-90 truncate ml-2">{tags}</span>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
-                </section>
-              </>
-            ) : (
-              <StatsPanel
-                playerName={match.playerName}
-                opponentName={match.opponentName}
-                stats={stats}
+            {/* Active View Content */}
+            {activeTab === 'training' ? (
+              <TrainingPanel
+                defaultPlayerName={match.playerName}
+                journals={allJournals}
+                onSaveJournal={handleSaveJournal}
+                onDeleteJournal={handleDeleteJournal}
               />
+            ) : activeTab === 'lessons' ? (
+              <LessonsPanel
+                defaultPlayerName={match.playerName}
+                lessons={allLessons}
+                onSaveLesson={handleSaveLesson}
+                onDeleteLesson={handleDeleteLesson}
+                onAddCueToTodayPlan={handleAddCueToTodayPlan}
+              />
+            ) : activeTab === 'dashboard' ? (
+              <DashboardPanel
+                userEmail={userEmail}
+                currentMatchId={match.id}
+                matches={allMatches}
+                allPoints={allPoints}
+                isSyncing={isSyncing}
+                onOpenAuthModal={() => setIsSyncModalOpen(true)}
+                onRunSync={runSync}
+                onSelectMatch={handleSelectMatchFromDashboard}
+                onDeleteMatch={handleDeleteMatchFromDashboard}
+              />
+            ) : (
+              <>
+                {/* Quick Controls: Editable Player Name, Opponent Name & First Server */}
+                <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs">
+                  {editingField ? (
+                    <form onSubmit={handleSaveEditedName} className="flex items-center gap-2">
+                      <span className="text-slate-400 font-semibold shrink-0">
+                        {editingField === 'player' ? 'Player:' : 'Opponent:'}
+                      </span>
+                      <input
+                        type="text"
+                        value={nameInput}
+                        onChange={(e) => setNameInput(e.target.value)}
+                        className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-white outline-none ring-1 ring-slate-700 flex-1 min-w-0"
+                        placeholder={editingField === 'player' ? 'Player name' : 'Opponent name'}
+                        autoFocus
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-emerald-500 px-2.5 py-1 font-bold text-slate-950"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingField(null)}
+                        className="rounded-lg border border-slate-700 px-2 py-1 text-slate-300"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingField('player');
+                            setNameInput(match.playerName);
+                          }}
+                          className="text-slate-300 hover:text-white"
+                        >
+                          Player:{' '}
+                          <strong className="text-emerald-300 underline decoration-slate-600">
+                            {match.playerName}
+                          </strong>
+                        </button>
+
+                        <span className="text-slate-400">vs</span>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingField('opponent');
+                            setNameInput(match.opponentName);
+                          }}
+                          className="text-slate-300 hover:text-white"
+                        >
+                          Opponent:{' '}
+                          <strong className="text-white underline decoration-slate-600">
+                            {match.opponentName}
+                          </strong>
+                        </button>
+                      </div>
+
+                      {activePoints.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={handleToggleStartingServer}
+                          className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
+                        >
+                          1st Server:{' '}
+                          <strong className="text-emerald-400">
+                            {match.startingServer === 'annie'
+                              ? match.playerName
+                              : match.opponentName}
+                          </strong>{' '}
+                          (switch)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {activeTab === 'live' ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+                    <div className="lg:col-span-7 space-y-3.5">
+                      {scoreboardCard}
+                      <PointLogger
+                        playerName={match.playerName}
+                        opponentName={match.opponentName}
+                        server={score.server}
+                        disabled={Boolean(score.matchWinner)}
+                        canUndo={activePoints.length > 0}
+                        onLogPoint={handleLogPoint}
+                        onUndo={handleUndo}
+                      />
+                    </div>
+                    <div className="lg:col-span-5">{recentPointsList}</div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {scoreboardCard}
+                    <StatsPanel
+                      playerName={match.playerName}
+                      opponentName={match.opponentName}
+                      stats={stats}
+                    />
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
+          </div>
+        </main>
       </div>
 
       {/* New Match Setup Modal */}
@@ -1302,20 +1473,22 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNewStartingServer('annie')}
-                  className={`rounded-xl py-2 truncate px-2 ${newStartingServer === 'annie'
+                  className={`rounded-xl py-2 truncate px-2 ${
+                    newStartingServer === 'annie'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'bg-slate-800 text-slate-300'
-                    }`}
+                  }`}
                 >
                   {newPlayerName.trim() || 'Player'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewStartingServer('opponent')}
-                  className={`rounded-xl py-2 truncate px-2 ${newStartingServer === 'opponent'
+                  className={`rounded-xl py-2 truncate px-2 ${
+                    newStartingServer === 'opponent'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'bg-slate-800 text-slate-300'
-                    }`}
+                  }`}
                 >
                   {newOpponentName.trim() || 'Opponent'}
                 </button>
@@ -1353,7 +1526,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { computeScore } from '../engine/fast4Engine';
 import { computeMatchStats } from '../engine/statsEngine';
 import { fetchSharedCoachData, type SharedCoachPayload } from '../lib/coachShare';
-import { PHYSIO_LOCATIONS } from '../types/journal';
+import type { DailyJournalRecord } from '../types/journal';
 import { getThemeMeta } from '../types/lesson';
 import { StatsPanel } from './StatsPanel';
 
@@ -1378,6 +1551,57 @@ function getCoachFirstName(rawName?: string | null): string | null {
   const cleaned = rawName.trim().replace(/^coach\s+/i, '');
   const firstWord = cleaned.split(/\s+/)[0];
   return firstWord || null;
+}
+
+function parsePhysioItems(notes: string): string[] {
+  return notes
+    .split(/[•\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function getActivityPills(entry: DailyJournalRecord): Array<{ label: string; className: string }> {
+  const pills: Array<{ label: string; className: string }> = [];
+
+  if (entry.physioLocation === 'gym' || entry.physioLocation === 'both') {
+    pills.push({
+      label: '🏋️ Gym',
+      className: 'bg-emerald-500/20 text-emerald-300',
+    });
+  }
+  if (entry.physioLocation === 'home' || entry.physioLocation === 'both') {
+    pills.push({
+      label: '🏠 Home',
+      className: 'bg-emerald-500/20 text-emerald-300',
+    });
+  }
+  if (entry.hasPractice) {
+    pills.push({
+      label: '🎾 Court Practice',
+      className: 'bg-sky-500/20 text-sky-300',
+    });
+  }
+  if (entry.hasGroupLesson) {
+    pills.push({
+      label: '👥 Group Class',
+      className: 'bg-purple-500/20 text-purple-300',
+    });
+  }
+  if (entry.hasPrivateLesson) {
+    pills.push({
+      label: '👤 Private Lesson',
+      className: 'bg-amber-500/20 text-amber-300',
+    });
+  }
+
+  if (pills.length === 0) {
+    pills.push({
+      label: 'Rest',
+      className: 'bg-slate-800 text-slate-300',
+    });
+  }
+
+  return pills;
 }
 
 export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps) {
@@ -1454,7 +1678,7 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
         }}
       />
 
-      <div className="p-4 max-w-lg mx-auto space-y-4">
+      <div className="p-4 max-w-4xl mx-auto space-y-4">
         <header className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1
@@ -1496,17 +1720,17 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
         </header>
 
         {loading && !data ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-xs text-slate-400">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-sm text-slate-400">
             Loading player summary…
           </div>
         ) : error ? (
           <div className="rounded-2xl border border-rose-900/60 bg-rose-950/30 p-5 text-center space-y-2">
-            <p className="text-sm font-bold text-rose-300">Link Unavailable</p>
-            <p className="text-xs text-slate-300">{error}</p>
+            <p className="text-base font-bold text-rose-300">Link Unavailable</p>
+            <p className="text-sm text-slate-300">{error}</p>
           </div>
         ) : data ? (
           <>
-            <nav className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs font-bold">
+            <nav className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-sm font-bold">
               <button
                 type="button"
                 onClick={() => setTab('matches')}
@@ -1545,11 +1769,11 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
             {tab === 'matches' && (
               <div className="space-y-3">
                 {data.matches.length === 0 ? (
-                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-sm text-slate-400">
                     No synced matches yet.
                   </p>
                 ) : (
-                  <>
+                  <div className="grid gap-4 lg:grid-cols-[320px_1fr] lg:items-start">
                     <div className="space-y-1.5">
                       {data.matches.map((m) => {
                         const pts = data.points
@@ -1600,52 +1824,82 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
                         stats={selectedStats}
                       />
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             )}
 
             {tab === 'journal' && (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {data.journals.length === 0 ? (
-                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-base text-slate-400">
                     No journal entries yet.
                   </p>
                 ) : (
                   data.journals.map((entry) => {
-                    const physioMeta = PHYSIO_LOCATIONS.find((l) => l.id === entry.physioLocation);
+                    const physioItems = entry.physioNotes
+                      ? parsePhysioItems(entry.physioNotes)
+                      : [];
+                    const pills = getActivityPills(entry);
+
                     return (
                       <article
                         key={entry.id}
-                        className="rounded-2xl border border-slate-800 bg-slate-900 p-3.5 text-xs space-y-2"
+                        className="rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5 space-y-3.5 text-base"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-extrabold text-white">
+                        {/* Date + Activity Pills */}
+                        <div className="space-y-2 border-b border-slate-800/80 pb-3">
+                          <h2 className="text-lg font-extrabold text-white">
                             {formatDate(entry.journalDate)}
-                          </span>
-                          {entry.physioLocation !== 'none' && physioMeta && (
-                            <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
-                              {physioMeta.shortBadge}
-                            </span>
-                          )}
+                          </h2>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {pills.map((pill) => (
+                              <span
+                                key={pill.label}
+                                className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-extrabold ${pill.className}`}
+                              >
+                                {pill.label}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                        {entry.physioNotes && (
-                          <p className="text-slate-200 leading-snug">
-                            <span className="font-bold text-slate-400">Physio: </span>
-                            {entry.physioNotes}
-                          </p>
+
+                        {/* Physio Activities List */}
+                        {physioItems.length > 0 && (
+                          <div className="space-y-1.5">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                              Physio
+                            </h3>
+                            <ul className="list-disc pl-5 space-y-1 text-base text-slate-200 leading-relaxed">
+                              {physioItems.map((item, idx) => (
+                                <li key={`${entry.id}-physio-${idx}`}>{item}</li>
+                              ))}
+                            </ul>
+                          </div>
                         )}
+
+                        {/* Practice Plan */}
                         {entry.practicePlan && (
-                          <p className="text-slate-300 leading-snug">
-                            <span className="font-bold text-sky-300">Plan: </span>
-                            {entry.practicePlan}
-                          </p>
+                          <div className="space-y-1">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                              Plan
+                            </h3>
+                            <p className="text-base text-slate-200 leading-relaxed whitespace-pre-wrap">
+                              {entry.practicePlan}
+                            </p>
+                          </div>
                         )}
+
+                        {/* Practice Log */}
                         {entry.practiceLog && (
-                          <p className="text-slate-200 leading-snug">
-                            <span className="font-bold text-emerald-300">Actual: </span>
-                            {entry.practiceLog}
-                          </p>
+                          <div className="space-y-1">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                              Practice Log
+                            </h3>
+                            <p className="text-base text-slate-100 leading-relaxed whitespace-pre-wrap">
+                              {entry.practiceLog}
+                            </p>
+                          </div>
                         )}
                       </article>
                     );
@@ -1657,7 +1911,7 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
             {tab === 'lessons' && (
               <div className="space-y-3">
                 {data.lessons.length === 0 ? (
-                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-xs text-slate-400">
+                  <p className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center text-sm text-slate-400">
                     No lesson notes yet.
                   </p>
                 ) : (
@@ -1666,10 +1920,10 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
                     return (
                       <article
                         key={item.id}
-                        className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2.5 text-xs"
+                        className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2.5 text-sm"
                       >
                         <div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
                             <span className="font-bold text-emerald-300">
                               {formatDate(item.sessionDate)}
                             </span>
@@ -1677,7 +1931,7 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
                               <span className="text-slate-400">• Coach {item.coachName}</span>
                             )}
                           </div>
-                          <h3 className="mt-1 text-sm font-extrabold text-white">
+                          <h3 className="mt-1 text-base font-extrabold text-white">
                             {item.headline}
                           </h3>
                         </div>
@@ -1716,7 +1970,7 @@ export function CoachView({ token, isWimbledon, onToggleTheme }: CoachViewProps)
                                 : '▸ Full coach & drill notes'}
                             </button>
                             {isExpanded && (
-                              <pre className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950/70 p-3 font-sans text-xs text-slate-300 leading-relaxed">
+                              <pre className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950/70 p-3 font-sans text-sm text-slate-300 leading-relaxed">
                                 {item.rawNotes}
                               </pre>
                             )}
@@ -3733,6 +3987,21 @@ import {
 } from '../lib/coachShare';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+const SYNTHETIC_DOMAIN = '@tennisnotes.local';
+
+function toAuthEmail(input: string): string {
+  const cleaned = input.trim().toLowerCase();
+  if (cleaned.includes('@')) return cleaned; // Keeps existing real emails working
+  const safeUser = cleaned.replace(/[^a-z0-9._-]/g, '');
+  return `${safeUser}${SYNTHETIC_DOMAIN}`;
+}
+
+function toDisplayAccount(email: string): string {
+  return email.endsWith(SYNTHETIC_DOMAIN)
+    ? email.slice(0, -SYNTHETIC_DOMAIN.length)
+    : email;
+}
+
 interface SyncModalProps {
   userEmail: string | null;
   defaultPlayerName?: string;
@@ -3751,7 +4020,7 @@ export function SyncModal({
   onRunSync,
 }: SyncModalProps) {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -3789,11 +4058,16 @@ export function SyncModal({
     setAuthBusy(true);
 
     try {
+      const authEmail = toAuthEmail(username);
+      if (!authEmail || authEmail === SYNTHETIC_DOMAIN) {
+        throw new Error('Enter a valid username (letters, numbers, ., _, -).');
+      }
+
       if (mode === 'signup') {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { error } = await supabase.auth.signUp({ email: authEmail, password });
         if (error) throw error;
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password });
         if (error) throw error;
       }
       await onRunSync();
@@ -3875,7 +4149,9 @@ export function SyncModal({
           <div className="space-y-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
               <div className="text-slate-400">Signed in as</div>
-              <div className="font-bold text-emerald-300 truncate mt-0.5">{userEmail}</div>
+              <div className="font-bold text-emerald-300 truncate mt-0.5">
+                {toDisplayAccount(userEmail)}
+              </div>
             </div>
 
             {syncMessage && (
@@ -3963,7 +4239,7 @@ export function SyncModal({
         ) : (
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             <p className="text-xs text-slate-400">
-              Matches always save offline first. Sign in once to back up data to Supabase and sync
+              Matches always save offline first. Sign in with a username to back up data and sync
               across devices.
             </p>
 
@@ -3995,11 +4271,13 @@ export function SyncModal({
             </div>
 
             <input
-              type="email"
+              type="text"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Username (e.g. Bogdan)"
               className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
             />
             <input
@@ -4621,7 +4899,7 @@ export function TrainingPanel({
                     }
                   }}
                   placeholder="New routine movement tag…"
-                  className="flex-1 min-w-0 rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                  className="flex-1 min-w-0 rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs lg:text-base text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
                 />
                 <button
                   type="button"
@@ -4648,7 +4926,7 @@ export function TrainingPanel({
             value={physioNotes}
             onChange={(e) => handlePhysioTextChange(e.target.value)}
             placeholder="Brief set done (e.g. 3×2m rope + 3×12 slow flat-foot squats)…"
-            className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+            className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
           />
         </div>
 
@@ -4754,22 +5032,22 @@ export function TrainingPanel({
                     )}
                   </div>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={practicePlan}
                     onChange={(e) => setPracticePlan(e.target.value)}
                     placeholder="e.g. 20m crosscourt BH spacing + 15m slow-mo serve checkpoints…"
-                    className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
+                    className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base leading-relaxed text-white outline-none ring-1 ring-slate-800 focus:ring-sky-400"
                   />
                 </div>
               ) : (
                 <div className="space-y-2">
                   {practicePlan.trim() ? (
-                    <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+                    <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs lg:text-base">
                       <div className="min-w-0">
                         <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
                           Planned Focus
                         </span>
-                        <p className="text-slate-300 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
                           {practicePlan}
                         </p>
                       </div>
@@ -4799,11 +5077,11 @@ export function TrainingPanel({
                       Practice Log — What actually happened?
                     </span>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={practiceLog}
                       onChange={(e) => setPracticeLog(e.target.value)}
                       placeholder="e.g. Nailed BH tick-mark drop early; rushed recovery on wide forehands…"
-                      className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
+                      className="w-full rounded-xl bg-slate-950 px-3 py-2 text-xs lg:text-base leading-relaxed text-white outline-none ring-1 ring-slate-800 focus:ring-emerald-400"
                     />
                   </div>
                 </div>
@@ -4933,7 +5211,7 @@ export function TrainingPanel({
                 <article
                   key={entry.id}
                   onClick={() => selectDateAndSyncMonths(entry.journalDate)}
-                  className={`cursor-pointer rounded-2xl border p-3.5 text-xs space-y-2 transition ${
+                  className={`cursor-pointer rounded-2xl border p-3.5 text-xs lg:text-base space-y-2 transition ${
                     isSelected
                       ? 'border-emerald-500/50 bg-emerald-950/30'
                       : 'border-slate-800 bg-slate-900 hover:bg-slate-800/60'
@@ -5019,7 +5297,7 @@ export function TrainingPanel({
                   </div>
 
                   {entry.physioNotes && (
-                    <p className="text-slate-200 leading-snug">
+                    <p className="text-slate-200 leading-relaxed">
                       <span className="font-bold text-slate-400">Physio: </span>
                       {entry.physioNotes}
                     </p>
@@ -5028,13 +5306,13 @@ export function TrainingPanel({
                   {entry.hasPractice && (entry.practicePlan || entry.practiceLog) && (
                     <div className="space-y-1 border-t border-slate-800/60 pt-1.5">
                       {entry.practicePlan && (
-                        <p className="text-slate-300 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
                           <span className="font-bold text-sky-300">Plan: </span>
                           {entry.practicePlan}
                         </p>
                       )}
                       {entry.practiceLog && (
-                        <p className="text-slate-200 leading-snug whitespace-pre-wrap">
+                        <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">
                           <span className="font-bold text-emerald-300">Actual: </span>
                           {entry.practiceLog}
                         </p>
@@ -6586,6 +6864,8 @@ export async function fetchSharedCoachData(token: string): Promise<SharedCoachPa
       practice_mode: PracticeEntryMode;
       practice_plan: string;
       practice_log: string;
+      has_group_lesson?: boolean;      // <-- add
+      has_private_lesson?: boolean;    // <-- add
       created_at: string;
       updated_at: string;
     }>;
@@ -6637,6 +6917,8 @@ export async function fetchSharedCoachData(token: string): Promise<SharedCoachPa
       practiceMode: j.practice_mode ?? 'plan',
       practicePlan: j.practice_plan ?? '',
       practiceLog: j.practice_log ?? '',
+      hasGroupLesson: Boolean(j.has_group_lesson),      // <-- add
+      hasPrivateLesson: Boolean(j.has_private_lesson),  // <-- add
       syncStatus: 'synced',
       createdAt: j.created_at,
       updatedAt: j.updated_at,

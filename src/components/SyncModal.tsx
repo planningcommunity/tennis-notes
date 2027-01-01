@@ -7,6 +7,7 @@ import {
   type CoachShareLink,
 } from '../lib/coachShare';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { db } from '../db/dexie';
 
 const SYNTHETIC_DOMAIN = '@tennisnotes.local';
 
@@ -101,7 +102,30 @@ export function SyncModal({
 
   const handleSignOut = async () => {
     if (!supabase) return;
+
+    const [unsyncedMatches, unsyncedLessons, unsyncedJournals] = await Promise.all([
+      db.matches.filter((m) => m.syncStatus !== 'synced').count(),
+      db.lessons.filter((l) => l.syncStatus !== 'synced').count(),
+      db.journals.filter((j) => j.syncStatus !== 'synced').count(),
+    ]);
+
+    const unsyncedTotal = unsyncedMatches + unsyncedLessons + unsyncedJournals;
+    if (unsyncedTotal > 0) {
+      const proceed = window.confirm(
+        `You have ${unsyncedTotal} unsynced item(s). Signing out will clear this device's local cache. Continue?`
+      );
+      if (!proceed) return;
+    }
+
     await supabase.auth.signOut();
+    await Promise.all([
+      db.points.clear(),
+      db.matches.clear(),
+      db.lessons.clear(),
+      db.journals.clear(),
+    ]);
+    localStorage.removeItem('tennis_notes_default_player');
+    window.location.reload();
   };
 
   const handleGenerateLink = async () => {
