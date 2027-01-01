@@ -504,7 +504,7 @@ export function TrainingPanel({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-              Physio Set
+              Physio Improvement
             </span>
 
             <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/60 p-0.5 text-[11px] font-bold">
